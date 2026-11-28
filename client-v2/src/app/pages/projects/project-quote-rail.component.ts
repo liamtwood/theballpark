@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
 import { LucideAngularModule } from 'lucide-angular';
-import { EstimateBreakdown, QuoteLine, groupByCategory } from '../../core/projects/project.types';
+import { EstimateBreakdown, QuoteLine, groupByCategory, bySupplier, topLines, addonsByParent } from '../../core/projects/project.types';
 import { QtyInputComponent } from './qty-input.component';
 import { isDeclined, lineCost, unitPrice } from './quote-line.util';
 
@@ -47,8 +47,15 @@ import { isDeclined, lineCost, unitPrice } from './quote-line.util';
         @for (g of groups(); track g.id) {
           <div>
             <div class="bp-cart-cat-band">{{ g.name }}</div>
-            <ul class="flex flex-col">
-              @for (l of g.items; track l.id) {
+            @for (sg of g.supplierGroups; track sg.supplierId) {
+              <!-- Supplier band (matches the Ballpark quote) — a thin "<Supplier> · <City>" row. -->
+              <div class="mt-1.5 flex items-center gap-1 bp-meta font-medium text-text">
+                <lucide-icon name="store" [size]="12" class="shrink-0 text-muted" />
+                <span class="truncate">{{ sg.supplierName || 'Unassigned' }}</span>
+                @if (sg.supplierCity) { <span class="shrink-0 text-secondary">· {{ sg.supplierCity }}</span> }
+              </div>
+              <ul class="flex flex-col">
+                @for (l of sg.items; track l.id) {
                 <!-- Name gets the full column width on its own row (no thumb —
                      the cart is narrow); price + qty stepper sit below. -->
                 <li class="flex flex-col gap-1.5 border-b border-hairline py-2.5 last:border-b-0">
@@ -61,24 +68,33 @@ import { isDeclined, lineCost, unitPrice } from './quote-line.util';
                   @if (l.variant?.label) {
                     <span class="bp-meta text-secondary">{{ l.variant!.label }}</span>
                   }
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="bp-body-small text-secondary">{{ l.basePrice === null ? 'POA' : (railUnit(l) | currency: 'GBP' : 'symbol' : '1.0-2') }}{{ l.unit ? ' / ' + l.unit : '' }}</span>
-                    <app-qty-input
-                      class="shrink-0"
-                      [value]="l.quantity"
-                      [label]="l.name"
-                      (click)="$event.stopPropagation()"
-                      (qtyCommit)="qtyChanged.emit({ lineId: l.id, quantity: $event })"
-                    />
-                  </div>
-                  @if (l.basePrice !== null) {
+                  @if (addonCountFor(l.id); as n) {
+                    <!-- pV2-ADDONS-02 — the add-ons fold into the bundle total; this hint says so. -->
+                    <span class="bp-meta text-secondary"><lucide-icon name="plus" [size]="11" class="mr-0.5 inline align-[-1px]" />includes {{ n }} add-on{{ n === 1 ? '' : 's' }}</span>
+                  }
+                  <!-- A package has no per-unit price or qty of its own — those live on its
+                       add-on lines; only the rolled-up total shows (pV2-ADDONS-02). -->
+                  @if (!isPackage(l)) {
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="bp-body-small text-secondary">{{ priced(l) ? (railUnit(l) | currency: 'GBP' : 'symbol' : '1.0-2') : 'POA' }}{{ l.unit ? ' / ' + l.unit : '' }}</span>
+                      <app-qty-input
+                        class="shrink-0"
+                        [value]="l.quantity"
+                        [label]="l.name"
+                        (click)="$event.stopPropagation()"
+                        (qtyCommit)="qtyChanged.emit({ lineId: l.id, quantity: $event })"
+                      />
+                    </div>
+                  }
+                  @if (priced(l) || isPackage(l)) {
                     <div class="flex justify-end">
-                      <span class="bp-body-small font-semibold tabular-nums text-text">{{ railTotal(l) | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
+                      <span class="bp-body-small font-semibold tabular-nums text-text">{{ railBundle(l) | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
                     </div>
                   }
                 </li>
-              }
-            </ul>
+                }
+              </ul>
+            }
           </div>
         }
       </div>
@@ -107,9 +123,21 @@ export class ProjectQuoteRailComponent {
     this.lines().filter((l) => !isDeclined(l) && l.categoryId != null),
   );
 
-  /** Cart lines grouped by category (shared helper — same grouping as the
-   *  Estimate tab). Server returns lines category-ordered → display order. */
-  protected readonly groups = computed(() => groupByCategory(this.visibleLines()));
+  /** Cart lines grouped by category, then by SUPPLIER within each — the SAME grouping as the
+   *  Ballpark quote (shared helpers; Liam 2026-11-28, the rail was missing the supplier band).
+   *  Only TOP-LEVEL lines are grouped; add-on children nest under their parent (pV2-ADDONS-02). */
+  protected readonly groups = computed(() =>
+    groupByCategory(topLines(this.visibleLines())).map((g) => ({ ...g, supplierGroups: bySupplier(g.items) })),
+  );
+
+  /** pV2-ADDONS-02 — parent line id → its add-on children. They don't get their own cart
+   *  rows (Liam 2026-11-28); their cost folds into the parent's bundle total + a count hint. */
+  private readonly addonsMap = computed(() => addonsByParent(this.visibleLines()));
+  protected addonsFor(parentId: string): QuoteLine[] { return this.addonsMap().get(parentId) ?? []; }
+  protected addonCountFor(parentId: string): number { return this.addonsFor(parentId).length; }
+  /** A "package" line — a priceless container whose cost is all on its add-ons (pV2-ADDONS-02).
+   *  Its own per-unit price + qty are hidden; the bundle total still shows. */
+  protected isPackage(l: QuoteLine): boolean { return unitPrice(l) === 0 && this.addonCountFor(l.id) > 0; }
 
   /** Indicative subtotal, used until the cascade loads — via lineCost() so it
    *  honours install + volume tiers, not a raw base × qty (BE-00105). */
@@ -133,4 +161,13 @@ export class ProjectQuoteRailComponent {
   protected railUnit(l: QuoteLine): number { return unitPrice(l) * this.markup(); }
   /** Marked-up line total for a cart line (pV2-PRICING-SSOT-01 lineCost). */
   protected railTotal(l: QuoteLine): number { return lineCost(l) * this.markup(); }
+  /** The marked-up BUNDLE total shown on the parent row — the line plus its add-ons
+   *  (pV2-ADDONS-02); the add-ons have no rows of their own. */
+  protected railBundle(l: QuoteLine): number {
+    const extras = this.addonsFor(l.id).reduce((s, a) => s + (isDeclined(a) ? 0 : lineCost(a)), 0);
+    return (lineCost(l) + extras) * this.markup();
+  }
+  /** Has a resolvable price? Gate POA on the RESOLVED unit (which honours variant upcharge +
+   *  volume tiers), NOT raw base_price — a variant line prices via the upcharge with a null base. */
+  protected priced(l: QuoteLine): boolean { return unitPrice(l) > 0; }
 }

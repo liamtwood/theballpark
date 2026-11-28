@@ -90,10 +90,19 @@ import { ProjectDetailsFieldsComponent } from './project-details-fields.componen
               </div>
             </div>
 
-            <button type="button" class="bp-btn-grad w-full justify-center" [disabled]="!canSubmit()" (click)="submit()">
-              <lucide-icon name="sparkles" [size]="16" />
-              Create ballpark
-            </button>
+            <div class="flex gap-2">
+              <button type="button" class="bp-btn-grad flex-1 justify-center" [disabled]="!canSubmit()" (click)="submit()">
+                <lucide-icon name="sparkles" [size]="16" />
+                Create ballpark
+              </button>
+              <!-- Manual create (testing aid, Liam 2026-11-27): build the project from the details
+                   fields ONLY — no brief parse, no AI build. Lands on an empty project to add items
+                   by hand. Enabled once a name is typed. -->
+              <button type="button" class="bp-btn-outline justify-center whitespace-nowrap" [disabled]="!canManual()" (click)="createManual()">
+                <lucide-icon name="square-pen" [size]="16" />
+                Manual create
+              </button>
+            </div>
             <p class="bp-caption">
               Ballpark estimates are indicative and subject to supplier confirmation, final scope,
               availability, delivery requirements and VAT.
@@ -149,6 +158,42 @@ export class ProjectsNewComponent {
   protected readonly canSubmit = computed(
     () => !this.busy() && (this.briefLen() >= this.MIN_BRIEF || !!this.file())
   );
+  /** Manual create needs only a project name (no brief) — a testing shortcut. */
+  protected readonly canManual = computed(() => !this.busy() && !!this.name().trim());
+
+  /** Create the project from the DETAILS fields only — no brief parse, no AI build. Lands on
+   *  the empty project (no ?welcome=1) so items can be added by hand (testing aid). */
+  protected async createManual(): Promise<void> {
+    if (!this.canManual()) return;
+    this.busy.set(true);
+    let projectId: string | null = null;
+    try {
+      const card = await firstValueFrom(this.projects.create({
+        ref: this.ref().trim() || undefined,
+        name: this.name().trim(),
+        eventType: this.eventType().trim() || undefined,
+        eventDate: this.eventDate().trim() || undefined,
+        venueName: this.location().trim() || undefined,
+        guestCount: this.guests().trim() ? Number(this.guests()) : undefined,
+      }));
+      projectId = card.id;
+      const detailPatch: { clientName?: string; projectBudget?: number } = {};
+      if (this.client().trim()) detailPatch.clientName = this.client().trim();
+      const budgetVal = this.budget().trim() ? Number(this.budget()) : null;
+      if (budgetVal != null && !Number.isNaN(budgetVal)) detailPatch.projectBudget = budgetVal;
+      if (Object.keys(detailPatch).length) {
+        try { await firstValueFrom(this.projects.update(card.id, detailPatch)); }
+        catch (e) { console.warn('[ProjectsNew] manual client/budget patch failed', e); }
+      }
+      await this.router.navigate(['/projects', card.ref ?? card.id]); // no welcome → no AI build
+    } catch (err) {
+      console.warn('[ProjectsNew] manual create failed', err);
+      if (projectId) await this.router.navigate(['/projects', projectId]);
+      else this.toast.add({ severity: 'error', summary: "Couldn't create the project.", life: 4000 });
+    } finally {
+      this.busy.set(false);
+    }
+  }
 
   protected onFile(e: Event): void {
     const f = (e.target as HTMLInputElement).files?.[0] ?? null;

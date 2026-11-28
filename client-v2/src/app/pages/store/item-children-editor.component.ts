@@ -1,8 +1,10 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output, signal, TemplateRef } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { LucideAngularModule } from 'lucide-angular';
 import { EditFieldComponent, EditFieldOption } from '../../shared/edit-field/edit-field.component';
 import { MdHelpComponent } from '../../shared/md-help.component';
+import { DrawerComponent } from '../../shared/drawer/drawer.component';
 import { GalleryImage } from '../../core/media/media.types';
 
 /** One authored child-item row (a variant/package OR an add-on). The two are the same
@@ -11,9 +13,12 @@ import { GalleryImage } from '../../core/media/media.types';
  *  different type"). */
 export interface ChildRow {
   id?: string;        // persisted child id (null until first save)
+  bpin?: string;      // the child's Ballpark ID
   name: string;
   description: string;
   cost: string;
+  qty: string;        // default quantity of this part in a bundle (pV2-ADDONS-02)
+  lock: boolean;      // locked = the buyer can't change this part's qty (pV2-ADDONS-02)
   unit: string;
   serves: string;
   capacity: string;   // max capacity (guests) when unit = capacity
@@ -31,37 +36,157 @@ export interface ChildRow {
 @Component({
   selector: 'app-item-children-editor',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, LucideAngularModule, EditFieldComponent, MdHelpComponent],
+  imports: [FormsModule, LucideAngularModule, EditFieldComponent, MdHelpComponent, DrawerComponent, NgTemplateOutlet],
   template: `
-    <!-- Chips (one per row) + Add — the SAME chip the buyer sees. Click to edit below;
-         drag to reorder (writes sort_order on save). -->
-    <div class="mt-3 flex flex-wrap items-stretch gap-2">
-      @for (r of rows(); track $index) {
-        <button type="button" class="bp-variant-chip bp-variant-chip--draggable"
-                [class.bp-variant-chip--on]="selectedIndex() === $index"
-                [class.bp-variant-chip--dragging]="dragIndex() === $index"
-                [class.bp-variant-chip--dragover]="dragOverIndex() === $index && dragIndex() !== $index"
-                [style.--vc]="r.color || 'var(--theme-accent)'"
-                draggable="true"
-                (dragstart)="onDragStart($index, $event)"
-                (dragover)="onDragOver($index, $event)"
-                (dragleave)="onDragLeave($index)"
-                (drop)="onDrop($index, $event)"
-                (dragend)="onDragEnd()"
-                (click)="selectRow.emit($index)">
-          @if (selectedIndex() === $index) { <lucide-icon class="bp-variant-chip__tick" name="check" [size]="15" /> }
-          <span class="bp-variant-chip__name">{{ r.name.trim() || 'Untitled' }}</span>
-          @if (chipPrice(r.cost); as cp) { <span class="bp-variant-chip__price">{{ cp }}</span> }
-        </button>
-      }
-      <button type="button" class="bp-variant-chip bp-variant-chip--add" (click)="add.emit()" [attr.aria-label]="'Add ' + label()">
-        <lucide-icon name="plus" [size]="18" />
-      </button>
+    <!-- Two presentations of the SAME rows (Liam 2026-11-28): "buttons" = chips with the form
+         stacked below; "picklist" = a scannable GRID with the form as a docked sidebar that
+         stays open as you move row to row (the form is mounted once; only selectedIndex
+         changes). The layout class flips which one. -->
+    <div class="bp-children-layout" [class.bp-children-layout--grid]="isGrid()">
+      <div class="bp-children__master">
+        @if (isGrid()) {
+          <!-- GRID — scannable columns (BPIN · Name · Colour · Cost · Unit · Specify). Click a
+               row to edit it in the sidebar; drag to reorder. -->
+          <div class="bp-children-grid">
+            <div class="bp-children-grid__head" [style.--cols]="gridCols()">
+              @if (showColor()) { <span class="bp-children-grid__ctr">Col</span> }
+              <span>Name</span>
+              <span>Qty</span>
+              @if (showCost()) { <span>Cost{{ currencySuffix() }}</span> }
+              <span>Unit</span>
+              <span>Specify</span>
+              <span class="bp-children-grid__ctr">Lock</span>
+              <span class="bp-children-grid__ctr">Edit</span>
+            </div>
+            @for (r of rows(); track $index) {
+              <div class="bp-children-grid__row" [class.is-on]="selectedIndex() === $index"
+                   [style.--cols]="gridCols()"
+                   draggable="true"
+                   (dragstart)="onDragStart($index, $event)"
+                   (dragover)="onDragOver($index, $event)"
+                   (dragleave)="onDragLeave($index)"
+                   (drop)="onDrop($index, $event)"
+                   (dragend)="onDragEnd()"
+                   [class.bp-children-grid__row--dragover]="dragOverIndex() === $index && dragIndex() !== $index"
+                   (click)="selectRow.emit($index)">
+                @if (showColor()) {
+                  <span class="bp-children-grid__ctr">
+                    <span class="bp-children-grid__swatch" [class.is-empty]="!r.color" [style.--sw]="r.color || 'transparent'">
+                      <input type="color" class="bp-children-grid__colorinput" [value]="r.color || '#cccccc'"
+                             (click)="$event.stopPropagation()" (input)="emitAt($index, 'color', $any($event.target).value)" aria-label="Colour" />
+                    </span>
+                  </span>
+                }
+                <input class="bp-cell bp-cell--text" [value]="r.name" placeholder="Name"
+                       (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
+                       (input)="emitAt($index, 'name', $any($event.target).value)" />
+                <input type="number" class="bp-cell bp-cell--num" [value]="r.qty" placeholder="1"
+                       (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
+                       (input)="emitAt($index, 'qty', $any($event.target).value)" />
+                @if (showCost()) {
+                  <input type="text" inputmode="decimal" class="bp-cell bp-cell--money" [value]="moneyField(r.cost)" placeholder="—"
+                         (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
+                         (input)="emitAt($index, 'cost', stripMoney($any($event.target).value))" />
+                }
+                <select class="bp-cell bp-cell--select" [ngModel]="r.unit"
+                        (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
+                        (ngModelChange)="emitAt($index, 'unit', $event)">
+                  @for (o of unitOptions(); track o.value) { <option [value]="o.value">{{ o.label }}</option> }
+                </select>
+                <!-- Specify — the unit-driven qualifier, editable inline (number for serves/capacity,
+                     a picklist for time unit / size). -->
+                @switch (r.unit) {
+                  @case ('time') {
+                    <select class="bp-cell bp-cell--select" [ngModel]="r.timeUnit"
+                            (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
+                            (ngModelChange)="emitAt($index, 'timeUnit', $event)">
+                      @for (o of timeUnitOptions(); track o.value) { <option [value]="o.value">{{ o.label }}</option> }
+                    </select>
+                  }
+                  @case ('platter') {
+                    <input type="number" class="bp-cell bp-cell--num" [value]="r.serves" placeholder="Serves"
+                           (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
+                           (input)="emitAt($index, 'serves', $any($event.target).value)" />
+                  }
+                  @case ('size') {
+                    <select class="bp-cell bp-cell--select" [ngModel]="r.size"
+                            (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
+                            (ngModelChange)="emitAt($index, 'size', $event)">
+                      @for (o of sizeOptions(); track o.value) { <option [value]="o.value">{{ o.label }}</option> }
+                    </select>
+                  }
+                  @case ('capacity') {
+                    <input type="number" class="bp-cell bp-cell--num" [value]="r.capacity" placeholder="Max"
+                           (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
+                           (input)="emitAt($index, 'capacity', $any($event.target).value)" />
+                  }
+                  @default { <span class="bp-children-grid__muted">—</span> }
+                }
+                <!-- Lock — a locked part's qty is fixed for the buyer (pV2-ADDONS-02). -->
+                <button type="button" class="bp-children-grid__lock" [class.is-on]="r.lock"
+                        [attr.aria-pressed]="r.lock" [attr.aria-label]="r.lock ? 'Locked' : 'Unlocked'"
+                        (click)="$event.stopPropagation(); selectRow.emit($index); emitAt($index, 'lock', (!r.lock).toString())">
+                  <lucide-icon [name]="r.lock ? 'lock' : 'lock-open'" [size]="14" />
+                </button>
+                <!-- Edit — opens the drawer (images + description) for this row. -->
+                <button type="button" class="bp-children-grid__editbtn" aria-label="Edit details"
+                        (click)="$event.stopPropagation(); edit($index)">
+                  <lucide-icon name="square-pen" [size]="15" />
+                </button>
+              </div>
+            }
+            <button type="button" class="bp-children-grid__add" (click)="add.emit()">
+              <lucide-icon name="plus" [size]="15" /> Add {{ label() }}
+            </button>
+          </div>
+        } @else {
+          <!-- CHIPS — the SAME chip the buyer sees. Click to edit below; drag to reorder. -->
+          <div class="mt-3 flex flex-wrap items-stretch gap-2">
+            @for (r of rows(); track $index) {
+              <button type="button" class="bp-variant-chip bp-variant-chip--draggable"
+                      [class.bp-variant-chip--on]="selectedIndex() === $index"
+                      [class.bp-variant-chip--dragging]="dragIndex() === $index"
+                      [class.bp-variant-chip--dragover]="dragOverIndex() === $index && dragIndex() !== $index"
+                      [style.--vc]="r.color || 'var(--theme-accent)'"
+                      draggable="true"
+                      (dragstart)="onDragStart($index, $event)"
+                      (dragover)="onDragOver($index, $event)"
+                      (dragleave)="onDragLeave($index)"
+                      (drop)="onDrop($index, $event)"
+                      (dragend)="onDragEnd()"
+                      (click)="selectRow.emit($index)">
+                @if (selectedIndex() === $index) { <lucide-icon class="bp-variant-chip__tick" name="check" [size]="15" /> }
+                <span class="bp-variant-chip__name">{{ r.name.trim() || 'Untitled' }}</span>
+                @if (chipPrice(r.cost); as cp) { <span class="bp-variant-chip__price">{{ cp }}</span> }
+              </button>
+            }
+            <button type="button" class="bp-variant-chip bp-variant-chip--add" (click)="add.emit()" [attr.aria-label]="'Add ' + label()">
+              <lucide-icon name="plus" [size]="18" />
+            </button>
+          </div>
+        }
+      </div>
+
+    <!-- Picklist: the per-row edit opens in the standard right-side drawer (app-drawer → p-drawer,
+         appendTo body — positions correctly over any transformed ancestor). Buttons: the form sits
+         below the chips as before. The images ride in via a TemplateRef, so the ONE form template
+         can be rendered in either place (Liam 2026-11-28). -->
+    @if (isGrid()) {
+      <app-drawer [(open)]="drawerOpen" [title]="selectedRow()?.name?.trim() || 'Details'" width="440px">
+        <ng-container [ngTemplateOutlet]="childForm" />
+      </app-drawer>
+    } @else {
+      <div class="mt-4"><ng-container [ngTemplateOutlet]="childForm" /></div>
+    }
     </div>
 
-    <!-- Form for the selected row. -->
+    <ng-template #childForm>
     @if (selectedRow(); as r) {
-      <div class="mt-4 flex flex-col gap-4">
+      <div class="flex flex-col gap-4">
+        <!-- Name/colour/cost/unit/specify are edited INLINE in the grid, so the drawer drops them
+             in picklist mode and keeps only images + description (Liam 2026-11-28). Buttons mode
+             has no grid, so it shows the full form. -->
+        @if (!isGrid()) {
         <div class="flex items-end gap-3">
           <app-edit-field class="flex-1" label="Product name" density="page" [editing]="true" [value]="r.name" (valueChange)="patch('name', $event)" />
           @if (showColor()) {
@@ -78,20 +203,24 @@ export interface ChildRow {
             </div>
           }
         </div>
+        }
 
-        <!-- The row's own gallery — PROJECTED by the host (upload stays there). -->
-        <div>
-          <label class="bp-field-label">Images</label>
-          <div class="mt-2 max-w-md">
-            <ng-content select="[childImages]" />
+        <!-- The row's own gallery — the host passes it as a template (upload logic stays there). -->
+        @if (imagesTpl()) {
+          <div>
+            <label class="bp-field-label">Images</label>
+            <div class="mt-2 max-w-md">
+              <ng-container [ngTemplateOutlet]="imagesTpl()" />
+            </div>
           </div>
-        </div>
+        }
 
         <div>
           <label class="bp-field-label">Description <app-md-help class="ml-1.5 align-middle" /></label>
           <textarea class="bp-store-textarea mt-1" rows="4" [ngModel]="r.description" (ngModelChange)="patch('description', $event)" placeholder="What's included…"></textarea>
         </div>
 
+        @if (!isGrid()) {
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
           @if (showCost()) {
             <app-edit-field [label]="'Cost' + currencySuffix()" type="number" density="page" [editing]="true" [value]="r.cost" (valueChange)="patch('cost', $event)" />
@@ -114,13 +243,79 @@ export interface ChildRow {
             }
           }
         </div>
+        }
 
         <button type="button" class="bp-btn-outline bp-body-small self-start" (click)="remove.emit(selectedIndex())">
           <lucide-icon name="trash-2" [size]="14" /> Remove this {{ label() }}
         </button>
       </div>
     }
+    </ng-template>
   `,
+  styles: [
+    `
+      /* Grid presentation (Liam 2026-11-28) — scannable rows; the per-row edit opens in the
+         shared right-side app-drawer (so its own fixed/overlay styles live there). */
+      /* Breathing room below the group controls (Show as / Selection) and below the table (Liam 2026-11-28). */
+      .bp-children-grid { border: 1px solid var(--color-border-hairline); border-radius: var(--radius-card); overflow: hidden auto; margin: 0.85rem 0 1.5rem; }
+      .bp-children-grid__head, .bp-children-grid__row {
+        display: grid; grid-template-columns: var(--cols); align-items: center; gap: 0.6rem;
+        padding: 0.55rem 0.85rem; min-width: 0;
+      }
+      .bp-children-grid__head {
+        font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+        color: var(--color-text-secondary); background: var(--color-fill); border-bottom: 1px solid var(--color-border-hairline);
+      }
+      .bp-children-grid__row {
+        border-bottom: 1px solid var(--color-border-hairline); cursor: pointer; font-size: var(--text-sm);
+        border-left: 2px solid transparent; transition: background 0.12s ease;
+      }
+      .bp-children-grid__row:hover { background: var(--color-fill); }
+      .bp-children-grid__row.is-on { background: var(--color-accent-soft, color-mix(in srgb, var(--theme-accent) 10%, transparent)); border-left-color: var(--theme-accent); }
+      .bp-children-grid__row--dragover { box-shadow: inset 0 2px 0 var(--theme-accent); }
+      .bp-children-grid__ref { font-size: var(--text-xs); color: var(--color-text-muted); font-family: var(--font-mono, monospace); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .bp-children-grid__num { text-align: right; font-variant-numeric: tabular-nums; }
+      .bp-children-grid__ctr { text-align: center; justify-self: center; }
+      .bp-children-grid__incl { color: var(--color-text-muted); font-style: italic; }
+      .bp-children-grid__muted { color: var(--color-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      /* Editable cells — borderless until hover/focus so the grid reads clean but edits in place. */
+      .bp-cell {
+        width: 100%; min-width: 0; font: inherit; color: var(--color-text); background: transparent;
+        border: 1px solid transparent; border-radius: var(--radius-field, 0.4rem); padding: 0.2rem 0.4rem;
+      }
+      .bp-cell:hover { border-color: var(--color-border-hairline); }
+      .bp-cell:focus { outline: none; border-color: var(--theme-accent); background: var(--color-surface, var(--color-bg)); }
+      .bp-cell--text { font-weight: 600; }
+      /* All data fields left-justified (Liam 2026-11-28); digits stay tabular for alignment. */
+      .bp-cell--num { text-align: left; font-variant-numeric: tabular-nums; }
+      .bp-cell--money { text-align: left; font-variant-numeric: tabular-nums; }
+      .bp-cell--select { appearance: none; -webkit-appearance: none; cursor: pointer; color: var(--color-text-secondary); }
+      .bp-children-grid__swatch {
+        display: inline-flex; align-items: center; justify-content: center; position: relative;
+        width: 1.1rem; height: 1.1rem; border-radius: 0.3rem; background: var(--sw); border: 1px solid var(--color-border-hairline); cursor: pointer;
+      }
+      .bp-children-grid__swatch.is-empty { background: repeating-conic-gradient(var(--color-fill) 0 25%, transparent 0 50%) 0 / 0.5rem 0.5rem; }
+      .bp-children-grid__colorinput { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: none; padding: 0; }
+      .bp-children-grid__lock {
+        display: inline-flex; align-items: center; justify-content: center; justify-self: center;
+        width: 1.75rem; height: 1.75rem; border-radius: 0.4rem; border: 1px solid transparent;
+        color: var(--color-text-muted); background: transparent; cursor: pointer;
+      }
+      .bp-children-grid__lock:hover { border-color: var(--color-border-hairline); color: var(--color-text-secondary); }
+      .bp-children-grid__lock.is-on { color: var(--theme-accent); background: var(--color-accent-soft, color-mix(in srgb, var(--theme-accent) 12%, transparent)); }
+      .bp-children-grid__editbtn {
+        display: inline-flex; align-items: center; justify-content: center; justify-self: center;
+        width: 1.9rem; height: 1.9rem; border-radius: 0.4rem; border: 1px solid var(--color-border-hairline);
+        color: var(--color-text-secondary); background: transparent; cursor: pointer;
+      }
+      .bp-children-grid__editbtn:hover { border-color: var(--theme-accent); color: var(--theme-accent); }
+      .bp-children-grid__add {
+        display: flex; align-items: center; gap: 0.4rem; width: 100%; padding: 0.55rem 0.85rem;
+        font-size: var(--text-sm); font-weight: 500; color: var(--theme-accent); background: none; cursor: pointer;
+      }
+      .bp-children-grid__add:hover { background: var(--color-fill); }
+    `,
+  ],
 })
 export class ItemChildrenEditorComponent {
   /** The authored rows + the selected index (host-owned state). */
@@ -136,12 +331,20 @@ export class ItemChildrenEditorComponent {
   readonly unitOptions = input<EditFieldOption[]>([]);
   readonly timeUnitOptions = input<EditFieldOption[]>([]);
   readonly sizeOptions = input<EditFieldOption[]>([]);
+  /** How the rows are shown (the "Show as" control): 'buttons' = chips + form below;
+   *  'picklist' = a grid with the form in a right-side drawer (Liam 2026-11-28). */
+  readonly presentation = input<'buttons' | 'picklist'>('buttons');
+  /** The host's per-row image gallery, passed as a template (not projected) so the form can be
+   *  rendered either below the chips or inside the drawer. The host owns the upload handlers. */
+  readonly imagesTpl = input<TemplateRef<unknown> | null>(null);
 
   readonly selectRow = output<number>();
   readonly add = output<void>();
   readonly remove = output<number>();
   /** Edit a field of the SELECTED row — the host applies it at `selectedIndex`. */
   readonly patchRow = output<{ key: keyof ChildRow; value: string }>();
+  /** Edit a field of a SPECIFIC row (inline grid editing) — the host applies it at `index`. */
+  readonly patchAt = output<{ index: number; key: keyof ChildRow; value: string }>();
   /** Drag-to-reorder: move row `from` to index `to` (host does the array move + save). */
   readonly reorder = output<{ from: number; to: number }>();
 
@@ -149,6 +352,67 @@ export class ItemChildrenEditorComponent {
 
   protected patch(key: keyof ChildRow, value: string): void {
     this.patchRow.emit({ key, value });
+  }
+  /** Inline grid edit — patch a specific row (not just the selected one). */
+  protected emitAt(index: number, key: keyof ChildRow, value: string): void {
+    this.patchAt.emit({ index, key, value });
+  }
+  /** The cost cell's displayed value — thousands-separated ("1,800"), whole £ when round. */
+  protected moneyField(cost: string): string {
+    if (cost === '' || cost == null) return '';
+    const n = Number(String(cost).replace(/,/g, ''));
+    if (!Number.isFinite(n)) return cost;
+    const digits = Number.isInteger(n) ? 0 : 2;
+    return n.toLocaleString('en-GB', { minimumFractionDigits: digits, maximumFractionDigits: 2 });
+  }
+  /** Strip the commas back out before emitting, so the model keeps a plain number string. */
+  protected stripMoney(val: string): string { return (val || '').replace(/[^0-9.]/g, ''); }
+
+  // ── Grid presentation (Liam 2026-11-28) ──────────────────────────────────────
+  protected readonly isGrid = computed(() => this.presentation() === 'picklist');
+  /** The edit drawer's open state (grid mode) — opens when you work on a row, closes via its X.
+   *  It stays open and just re-binds as you move row to row. */
+  protected readonly drawerOpen = signal(false);
+  /** Select a row AND open the drawer on it (row click / cell focus). */
+  protected edit(index: number): void {
+    this.selectRow.emit(index);
+    this.drawerOpen.set(true);
+  }
+  /** The grid column template — adapts to which columns are shown (colour, cost). */
+  protected readonly gridCols = computed(() => {
+    const cols: string[] = [];
+    if (this.showColor()) cols.push('2.6rem');       // Colour (first)
+    cols.push('minmax(0, 1.6fr)');                   // Name
+    cols.push('4rem');                               // Qty
+    if (this.showCost()) cols.push('5.5rem');        // Cost
+    cols.push('minmax(0, 1fr)', 'minmax(0, 1fr)');   // Unit · Specify
+    cols.push('2.75rem');                            // Lock
+    cols.push('2.5rem');                             // Edit (opens the drawer)
+    return cols.join(' ');
+  });
+  /** A short reference for the row (its id tail, or "New" until saved) — stands in for the
+   *  BPIN column until that's wired through. */
+  protected refText(r: ChildRow): string { return r.id ? '#' + r.id.slice(-4) : 'New'; }
+  /** The cost cell — "Included" for a £0 part (structural, not a cost), else the money. */
+  protected isIncluded(cost: string): boolean { return cost !== '' && cost != null && Number(cost) === 0; }
+  protected costText(cost: string): string {
+    if (cost === '' || cost == null) return '—';
+    if (Number(cost) === 0) return 'Included';
+    return this.chipPrice(cost) || '—';
+  }
+  /** The unit as a readable label (via the passed unit options). */
+  protected unitText(r: ChildRow): string {
+    return this.unitOptions().find((o) => o.value === r.unit)?.label ?? (r.unit || '—');
+  }
+  /** The unit-driven "specify" value as text — time unit, serves, or size (matches the form). */
+  protected specifyText(r: ChildRow): string {
+    switch (r.unit) {
+      case 'time': return this.timeUnitOptions().find((o) => o.value === r.timeUnit)?.label ?? (r.timeUnit || '');
+      case 'platter': return r.serves ? r.serves + ' guests' : '';
+      case 'size': return this.sizeOptions().find((o) => o.value === r.size)?.label ?? (r.size || '');
+      case 'capacity': return r.capacity ? 'Max ' + r.capacity : '';
+      default: return '';
+    }
   }
 
   /** The chip's price label — house money format (thousands commas; whole £ when round,

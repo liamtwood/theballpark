@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, resource, 
 import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { MessageService } from 'primeng/api';
+import { LucideAngularModule } from 'lucide-angular';
 import { MarketplaceStore } from '../marketplace/marketplace-store';
 import { CatalogueService } from '../../core/marketplace/catalogue.service';
 import { CatalogueSupplier, CatalogueItem } from '../../shared/catalogue/catalogue.types';
@@ -37,6 +38,7 @@ import { isDeclined } from './quote-line.util';
     QuickViewDialogComponent,
     AddToActiveProjectDialogComponent,
     ProjectQuoteRailComponent,
+    LucideAngularModule,
   ],
   providers: [MarketplaceStore],
   /* Viewport-fit, independent column scroll — same structure as the global
@@ -65,6 +67,16 @@ import { isDeclined } from './quote-line.util';
         (subcategorySelected)="store.setSubcategory($event)"
         (subSubcategorySelected)="store.setSubSubcategory($event)"
       />
+
+      @if (store.parentId()) {
+        <!-- pV2-STORE-VARIANT-CHILDREN-01 — variant drill breadcrumb + exit. Shared with the
+             global marketplace; was missing here, so a drill had no way back (Liam 2026-11-28). -->
+        <button type="button" class="bp-drill-back" (click)="store.exitPackageDrill()">
+          <lucide-icon name="chevron-left" [size]="16" />
+          <span class="bp-drill-back__label">Back</span>
+          <span class="bp-drill-back__crumb"><lucide-icon name="package-open" [size]="14" /> {{ store.packageLabel() || 'Packages' }} for {{ store.packageName() || 'item' }}</span>
+        </button>
+      }
 
       @if (store.mode() === 'suppliers') {
         @if (relevantSuppliersRes.isLoading()) {
@@ -175,7 +187,7 @@ export class ProjectMarketplaceComponent {
       this.toast.add({ severity: 'info', summary: 'Already in the ballpark.', life: 3000 });
       return;
     }
-    void this.onQuoteToggle(e.id, e.variant, e.quantity);
+    void this.onQuoteToggle(e.id, e.variant, e.quantity, e.extras);
   }
 
   /** The active-add dialog finished — the line + supplier brief were created
@@ -260,7 +272,7 @@ export class ProjectMarketplaceComponent {
    *  removal is via the cart / Ballpark Cost list ✕, not the card + (Liam QC
    *  2026-10-14; the + used to toggle the line back OUT). The card works in
    *  catalogue-item space (quoteIds is a Set of item_ids). */
-  protected async onQuoteToggle(itemId: string, variant: QuickAddEvent['variant'] = null, quantity?: number): Promise<void> {
+  protected async onQuoteToggle(itemId: string, variant: QuickAddEvent['variant'] = null, quantity?: number, extras?: QuickAddEvent['extras']): Promise<void> {
     const id = this.projectId();
     if (this.quoteIds().has(itemId)) {
       this.toast.add({ severity: 'info', summary: 'Already in the ballpark.', life: 3000 });
@@ -276,8 +288,11 @@ export class ProjectMarketplaceComponent {
     }
     const before = this.quoteLines();
     try {
-      const line = await firstValueFrom(this.projects.addQuoteItem(id, itemId, variant, quantity));
+      const line = await firstValueFrom(this.projects.addQuoteItem(id, itemId, variant, quantity, extras));
       this.quoteLines.update((ls) => [...ls, line]);
+      // The response is the PARENT line only; any add-on lines were created server-side
+      // in the same request, so reload the quote to pull them in (pV2-ADDONS-02).
+      if (extras?.length) this.loader.reload();
       this.est.reload();
     } catch (err) {
       this.quoteLines.set(before);

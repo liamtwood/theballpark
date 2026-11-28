@@ -20,6 +20,7 @@ import {
   Check,
   ChevronLeft,
   Lock,
+  LockOpen,
   ChevronDown,
   ChevronRight,
   CircleUser,
@@ -195,7 +196,7 @@ export const appConfig: ApplicationConfig = {
         // pV2 live-project overview hero — cover action
         Image,
         // Profile: section edit lifecycle
-        SquarePen, Check, Lock,
+        SquarePen, Check, Lock, LockOpen,
         // v2.13a supplier sub-hubs: projects-hub stages + storefront trio
         FileText, Printer, Zap, CircleCheck, Package, PackageOpen, BriefcaseBusiness, CirclePoundSterling, Building2,
         // pV2-MARKET-00 — admin Categories tile

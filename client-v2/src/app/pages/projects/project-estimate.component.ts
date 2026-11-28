@@ -6,10 +6,11 @@ import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ProjectService } from '../../core/projects/project.service';
 import { AuthService } from '../../core/auth/auth.service';
-import { EstimateBreakdown, ProjectDetail, ProjectUpdate, QuoteLine, groupByCategory } from '../../core/projects/project.types';
+import { EstimateBreakdown, ProjectDetail, ProjectUpdate, QuoteLine, groupByCategory, bySupplier, SupplierGroup, addonsByParent } from '../../core/projects/project.types';
 import { errorDetail } from '../../core/http-error';
 import { editable, hasInstall, isDeclined, isInstalled, lineCost, quoteLineToCatalogueItem, unitPrice } from './quote-line.util';
 import { QuickViewDialogComponent } from '../marketplace/quick-view-dialog.component';
+import { AddedAddon } from '../../shared/catalogue/addon-multipicker.component';
 import { CatalogueItem } from '../../shared/catalogue/catalogue.types';
 import { EstimateItemRowComponent } from './estimate-item-row.component';
 import { RateInputComponent } from './rate-input.component';
@@ -23,38 +24,6 @@ import { CustomLineDialogComponent, CustomLine, LineSupplier, ExistingPick } fro
 import { OptionsPickerComponent } from './options-picker.component';
 import { InviteSupplierDialogComponent, InvitedSupplier } from './invite-supplier-dialog.component';
 import { ProjectCategoryBucket } from '../../core/projects/project.types';
-
-interface SupplierGroup {
-  supplierId: string;
-  supplierName: string | null;
-  supplierCity: string | null;
-  /** pV2-INVITE-SUPPLIER-01: 'pending' = invited, not joined (Invited pill). */
-  supplierStatus?: 'active' | 'pending' | null;
-  items: QuoteLine[];
-  /** Active "Running budget" groups by supplier, so each inner band is a CATEGORY
-   *  (Liam 2026-11-22): band shows the category name + its icon, Add/message scope
-   *  to that category. When set, the band is a category, not a supplier. */
-  bandLabel?: string;
-  bandIcon?: string | null;
-  bandCategoryId?: string;
-}
-/** Sub-group a category's items by supplier, in first-appearance order — each
- *  becomes a thin "<Supplier> · <City>" band over its items. */
-function bySupplier(items: QuoteLine[]): SupplierGroup[] {
-  const out: SupplierGroup[] = [];
-  const idx = new Map<string, SupplierGroup>();
-  for (const l of items) {
-    const key = l.supplierId ?? '';
-    let g = idx.get(key);
-    if (!g) {
-      g = { supplierId: key, supplierName: l.supplierName ?? null, supplierCity: l.supplierCity ?? null, supplierStatus: l.supplierStatus ?? null, items: [] };
-      idx.set(key, g);
-      out.push(g);
-    }
-    g.items.push(l);
-  }
-  return out;
-}
 
 /** pV2-PROJECTS-02 slice 3 — the Estimate tab. Ports the v1 estimate
  *  breakdown (Subtotal → Contingency → Your cost → Margin → VAT → Client
@@ -342,6 +311,7 @@ function bySupplier(items: QuoteLine[]): SupplierGroup[] {
                     @for (l of sg.items; track l.id) {
                       <app-estimate-item-row
                         [line]="l" [markup]="mk" [isFinal]="isFinal()" [selected]="selectedItemId() === l.id" [cur]="cur()"
+                        [extrasTotal]="addonsRawTotal(l.id)" [addonCount]="addonsFor(l.id).length"
                         (select)="selectLine(l)"
                         (qtyChange)="onQtyChange(l.id, $event)"
                         (installToggle)="toggleInstall(l)"
@@ -360,6 +330,9 @@ function bySupplier(items: QuoteLine[]): SupplierGroup[] {
                           </button>
                         </div>
                       }
+                      <!-- pV2-ADDONS-02 — add-ons are NOT sub-rows (Liam 2026-11-28): the bundle
+                           total folds into the parent's Ballpark figure, and the itemised cart
+                           lives in the quick-view. -->
                     }
                   }
                   <!-- Per-category add removed (Liam 2026-10-21) — a single
@@ -469,7 +442,8 @@ function bySupplier(items: QuoteLine[]): SupplierGroup[] {
     </div>
 
     <!-- Quick View — read-only (the line is already in the ballpark). -->
-    <app-quick-view-dialog [item]="quickItem()" [showAdd]="false" (close)="closeQuickView()" />
+    <app-quick-view-dialog [item]="quickItem()" [showAdd]="false" [preselectVariant]="quickVariant()"
+      [editLineId]="quickLineId()" [initialExtras]="quickExtras()" [initialQty]="quickQty()" (update)="onBundleUpdate($event)" (close)="closeQuickView()" />
 
     <!-- Add Custom Line Item modal (Final view). -->
     @if (adding()) {
@@ -600,11 +574,24 @@ export class ProjectEstimateComponent {
   }
   /** The item whose Quick View dialog is open (null = closed). */
   protected readonly quickItem = signal<CatalogueItem | null>(null);
+  /** The opened line's chosen variant values — pre-selects the Quick-view picker (Liam 2026-11-28). */
+  protected readonly quickVariant = signal<Record<string, string> | null>(null);
+  /** pV2-ADDONS-02 full edit — the opened parent line's row id + its current add-on bundle,
+   *  so the quick-view can edit the bundle (seed the picker, "Update ballpark"). */
+  protected readonly quickLineId = signal<string | null>(null);
+  protected readonly quickExtras = signal<AddedAddon[]>([]);
+  protected readonly quickQty = signal<number>(1);
 
   protected selectLine(l: QuoteLine): void {
     this.selectedItemId.set(l.id);
     // Ballpark Cost tab: the right preview rail is hidden — clicking a line
-    // opens the Quick View dialog instead (read-only; already in the ballpark).
+    // opens the Quick View dialog instead; the add-on bundle is editable there.
+    this.quickVariant.set(l.variant?.values ?? null);
+    this.quickLineId.set(l.id);
+    this.quickQty.set(l.quantity ?? 1);
+    this.quickExtras.set(this.addonsFor(l.id).map((a) => ({
+      id: a.itemId, name: a.name ?? '', cost: a.basePrice ?? 0, unit: a.unit ?? null, timeUnit: null, qty: a.quantity ?? 1,
+    })));
     this.quickItem.set(quoteLineToCatalogueItem(l));
   }
 
@@ -613,6 +600,21 @@ export class ProjectEstimateComponent {
   protected closeQuickView(): void {
     this.quickItem.set(null);
     this.selectedItemId.set(null);
+    this.quickLineId.set(null);
+    this.quickExtras.set([]);
+  }
+
+  /** "Update ballpark" from the quick-view — reconcile the parent line's add-on bundle to
+   *  the edited set, then pull the fresh lines + cascade (pV2-ADDONS-02 full edit). */
+  protected async onBundleUpdate(e: { lineId: string; quantity: number; extras: { itemId: string; quantity: number }[] }): Promise<void> {
+    this.closeQuickView();
+    try {
+      await firstValueFrom(this.projects.setLineExtras(this.projectId(), e.lineId, e.quantity, e.extras));
+      this.lines.reload();
+      this.est.reload();
+    } catch (err) {
+      this.toast.add({ severity: 'error', summary: "Couldn't update the add-ons — please try again.", detail: errorDetail(err), life: 4000 });
+    }
   }
 
   // ── pV2-BUILDUP-03 — the Options picker (an item's options → quote lines) ──
@@ -656,7 +658,9 @@ export class ProjectEstimateComponent {
   protected async removeLine(l: QuoteLine): Promise<void> {
     if (!editable(l)) return;
     const before = this.rows();
-    this.rows.update((ls) => ls.filter((x) => x.id !== l.id));
+    // pV2-ADDONS-02 — removing a parent takes its add-on children with it (the server
+    // cascades the soft-delete); drop them optimistically too so the view matches.
+    this.rows.update((ls) => ls.filter((x) => x.id !== l.id && x.parentId !== l.id));
     try {
       await firstValueFrom(this.projects.removeQuoteItem(this.projectId(), l.id));
       this.est.reload();
@@ -692,6 +696,24 @@ export class ProjectEstimateComponent {
   protected optionsFor(lineId: string): QuoteLine[] {
     return this.optionsByParent().get(lineId) ?? [];
   }
+  /** pV2-ADDONS-02 — parent line id → its add-on child lines, nested beneath it (the
+   *  bundle). Separate from options (optionOfLineId) — add-ons use parentId/kind. */
+  private readonly addonsMap = computed(() => addonsByParent(this.visibleRows()));
+  protected addonsFor(lineId: string): QuoteLine[] {
+    return this.addonsMap().get(lineId) ?? [];
+  }
+  /** The raw (un-marked-up) cost of a line's add-on bundle — folded into the parent row's
+   *  Ballpark figure so the one row shows the bundle total (pV2-ADDONS-02). */
+  protected addonsRawTotal(lineId: string): number {
+    return this.addonsFor(lineId).reduce((s, a) => s + (isDeclined(a) ? 0 : lineCost(a)), 0);
+  }
+  /** A top-level line's cost plus its nested children (picked options + add-on bundle),
+   *  non-declined — the roll-up a category/supplier band total needs so the band matches
+   *  the server Project Costs. */
+  private lineRollup(l: QuoteLine): number {
+    const kids = [...this.optionsFor(l.id), ...this.addonsFor(l.id)];
+    return (isDeclined(l) ? 0 : lineCost(l)) + kids.reduce((s, k) => s + (isDeclined(k) ? 0 : lineCost(k)), 0);
+  }
   /** Line total for a single line (qty-weighted) — template helper. */
   protected optCost(l: QuoteLine): number {
     return lineCost(l);
@@ -701,8 +723,9 @@ export class ProjectEstimateComponent {
   protected optUnit(l: QuoteLine): number {
     return unitPrice(l);
   }
-  /** Top-level rows only (options are nested under their parent, not listed). */
-  protected readonly topRows = computed(() => this.visibleRows().filter((l) => !l.optionOfLineId));
+  /** Top-level rows only — options (optionOfLineId) AND add-on children (parentId,
+   *  pV2-ADDONS-02) are nested under their parent, not listed as peers. */
+  protected readonly topRows = computed(() => this.visibleRows().filter((l) => !l.optionOfLineId && l.parentId == null));
 
   /** Display markup for hard-cost lines (1 + margin%) — margin silently marks up
    *  the client-facing Project Costs. Fees are never marked up. */
@@ -738,7 +761,7 @@ export class ProjectEstimateComponent {
         const items = [...sg.items].sort((a, b) =>
           (a.categoryName ?? '~').localeCompare(b.categoryName ?? '~') || (lineCost(b) - lineCost(a)));
         const isProject = !sg.supplierId;
-        const linesTotal = items.reduce((s, l) => s + (isDeclined(l) ? 0 : lineCost(l)), 0);
+        const linesTotal = items.reduce((s, l) => s + this.lineRollup(l), 0);
         const summaryCode = isProject ? '' : this.activeSummaryCode(items);
         return {
           id: sg.supplierId || '__none',
@@ -778,11 +801,7 @@ export class ProjectEstimateComponent {
       const isProject = g.id === '__none';
       // Declined/cancelled lines still list but drop out of the category total
       // (matches the server subtotal — pV2-INBOX-05); a line's options roll in.
-      const linesTotal = g.items.reduce(
-        (s, l) => s + (isDeclined(l) ? 0 : lineCost(l))
-          + this.optionsFor(l.id).reduce((s2, o) => s2 + (isDeclined(o) ? 0 : lineCost(o)), 0),
-        0,
-      );
+      const linesTotal = g.items.reduce((s, l) => s + this.lineRollup(l), 0);
       return {
         ...g,
         name: isProject ? 'Your own costs' : g.name,

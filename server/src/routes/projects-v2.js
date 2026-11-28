@@ -23,7 +23,7 @@ const projects = require('../services/projects.service');
 const lines = require('../services/project-line.service');
 const { ProjectCreateSchema, ProjectUpdateSchema } = require('../schemas/project-create.schema');
 const {
-  ItemAddSchema, CustomItemSchema, ItemPatchSchema, LineDetailsSchema, QuoteDescriptionSchema,
+  ItemAddSchema, ExtrasUpdateSchema, CustomItemSchema, ItemPatchSchema, LineDetailsSchema, QuoteDescriptionSchema,
 } = require('../schemas/project-line.schema');
 const supplierInvites = require('../services/supplier-invite.service');
 const { SupplierInviteSchema } = require('../schemas/supplier-invite.schema');
@@ -202,10 +202,26 @@ router.post('/:id/items', async (req, res, next) => {
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid input', details: z.flattenError(parsed.error).fieldErrors });
     }
-    const { itemId, variant, quantity } = parsed.data;
-    const line = await lines.addItem(req.user.org_id, req.params.id, itemId, variant ?? null, quantity ?? null);
+    const { itemId, variant, quantity, extras } = parsed.data;
+    const line = await lines.addItem(req.user.org_id, req.params.id, itemId, variant ?? null, quantity ?? null, extras ?? null);
     if (line === null) return res.status(404).json({ error: 'Project or item not found' });
     res.status(201).json(line);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /:id/items/:lineId/extras — reconcile a parent line's add-on bundle to the
+// desired set (pV2-ADDONS-02 full edit). Returns the refreshed parent line.
+router.put('/:id/items/:lineId/extras', async (req, res, next) => {
+  try {
+    const parsed = ExtrasUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid input', details: z.flattenError(parsed.error).fieldErrors });
+    }
+    const line = await lines.setLineExtras(req.user.org_id, req.params.id, req.params.lineId, parsed.data.extras, parsed.data.quantity ?? null);
+    if (line === null) return res.status(404).json({ error: 'Project or line not found' });
+    res.json(line);
   } catch (err) {
     next(err);
   }

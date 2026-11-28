@@ -11,11 +11,27 @@ const VariantSchema = z.object({
   label: z.string().nullable().optional(),
 }).nullable();
 
-/** POST /:id/items — add a catalogue item (freeze clone). */
+/** A chosen add-on extra, rides along on the parent add → its own `kind='addon'`
+ *  cart line (pV2-ADDONS-02 bundle wiring). `itemId` = the add-on child's own id. */
+const ExtraSchema = z.object({
+  itemId: z.string().uuid(),
+  quantity: z.number().int().positive().optional(),
+});
+
+/** POST /:id/items — add a catalogue item (freeze clone), plus any chosen add-on
+ *  extras (each cloned as its own `kind='addon'` line). */
 const ItemAddSchema = z.object({
   itemId: z.string().uuid(),
   variant: VariantSchema.optional(),
   quantity: z.number().int().positive().optional(),
+  extras: z.array(ExtraSchema).max(50).optional(),
+});
+
+/** PUT /:id/items/:lineId/extras — reconcile a parent line's add-on bundle to this
+ *  complete desired set, and set the parent's qty (pV2-ADDONS-02 full edit). */
+const ExtrasUpdateSchema = z.object({
+  quantity: z.number().int().positive().optional(),
+  extras: z.array(ExtraSchema).max(50),
 });
 
 /** POST /:id/items/custom — add an ad-hoc line (no catalogue backing). */
@@ -59,5 +75,5 @@ const QuoteDescriptionSchema = z.object({
 });
 
 module.exports = {
-  ItemAddSchema, CustomItemSchema, ItemPatchSchema, LineDetailsSchema, QuoteDescriptionSchema,
+  ItemAddSchema, ExtrasUpdateSchema, CustomItemSchema, ItemPatchSchema, LineDetailsSchema, QuoteDescriptionSchema,
 };

@@ -42,8 +42,12 @@ function lineTotalSql({ current = null, ref = null, base = null, flat = false } 
   // GUIDE = (tier ?? base) + the per-unit variant upcharge (pV2-STORE-VARIANTS-
   // UPCHARGE-01). The upcharge stacks on the tier/base per unit; a negotiated
   // (current) or briefed (ref) rate below still wins outright over the guide.
+  // COALESCE the guide base to 0 BEFORE adding the upcharge — else a variant item with a
+  // null base_price (price lives entirely in the upcharge) gives NULL + upcharge = NULL in
+  // SQL, zeroing the line in the estimate while the JS mirror correctly returns the upcharge
+  // (tier ?? base ?? 0). Matches line-pricing.js effectiveUnitPrice (Liam 2026-11-27).
   const guide = base
-    ? `(COALESCE(${tierUnit}, ${base}) + COALESCE((pi.variant ->> 'upcharge')::numeric, 0))`
+    ? `(COALESCE(${tierUnit}, ${base}, 0) + COALESCE((pi.variant ->> 'upcharge')::numeric, 0))`
     : null;
   const parts = [current, ref, guide].filter(Boolean);
   const unit = parts.length > 1 ? `COALESCE(${parts.join(', ')})` : (parts[0] || '0');

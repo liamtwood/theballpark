@@ -4,6 +4,7 @@ import { LucideAngularModule } from 'lucide-angular';
 import { QuoteLine } from '../../core/projects/project.types';
 import { QtyInputComponent } from './qty-input.component';
 import { editable, hasInstall, isDeclined, isInstalled, lineCost, unitPlain, unitPrice } from './quote-line.util';
+import { unitLabelFor } from '../../shared/catalogue/variants.util';
 import { lineDisplayCode, needsYou } from '../../core/status/line-display-status';
 import { StatusPillComponent } from '../../shared/status-pill/status-pill.component';
 
@@ -56,8 +57,15 @@ import { StatusPillComponent } from '../../shared/status-pill/status-pill.compon
         @if (line().variant?.label) {
           <div class="bp-meta mt-0.5 truncate text-secondary"><lucide-icon name="layers" [size]="12" class="mr-1 inline align-[-1px]" />{{ line().variant!.label }}</div>
         }
-        @if (line().basePrice != null) {
-          <div class="bp-meta mt-0.5 truncate text-secondary">{{ displayUnit() | currency: cur() : 'symbol' : '1.0-2' }}@if (line().unit) { per {{ unitText() }} }</div>
+        @if (line().basePrice != null && !isPackage()) {
+          <!-- Rate · unit · (how many) — the selected count in the line's own unit:
+               "£1,800 per week (1)", "£27.40 per guest (100)" (Liam 2026-11-28). -->
+          <div class="bp-meta mt-0.5 truncate text-secondary">{{ displayUnit() | currency: cur() : 'symbol' : rateDigits() }}@if (unitLabel(); as u) {&nbsp;{{ u }}}&nbsp;({{ line().quantity }})</div>
+        }
+        <!-- pV2-ADDONS-02 — the Ballpark figure is the BUNDLE total; this hint says so (the
+             itemised add-ons live in the quick-view cart). -->
+        @if (addonCount() > 0) {
+          <div class="bp-meta mt-0.5 truncate text-secondary"><lucide-icon name="plus" [size]="12" class="mr-1 inline align-[-1px]" />includes {{ addonCount() }} add-on{{ addonCount() === 1 ? '' : 's' }}</div>
         }
         <label class="mt-1.5 flex w-fit items-center gap-2.5" [class.opacity-40]="!canInstall() || !canEdit()"
                [title]="canInstall() ? 'Include installation' : 'No install price'">
@@ -77,8 +85,11 @@ import { StatusPillComponent } from '../../shared/status-pill/status-pill.compon
       </div>
     </div>
 
-    <!-- QTY -->
-    @if (canEdit()) {
+    <!-- QTY — a package has no qty of its own (the counts live on its add-ons); its cell
+         stays empty to hold the grid column. -->
+    @if (isPackage()) {
+      <span></span>
+    } @else if (canEdit()) {
       <!-- Stop clicks in the qty control from bubbling to the row's select
            (which opens the item preview) — you're editing qty, not opening. -->
       <app-qty-input [value]="line().quantity" [label]="line().name ?? 'item'"
@@ -119,6 +130,12 @@ import { StatusPillComponent } from '../../shared/status-pill/status-pill.compon
 })
 export class EstimateItemRowComponent {
   readonly line = input.required<QuoteLine>();
+  /** pV2-ADDONS-02 — the raw (un-marked-up) cost of this line's add-on bundle, folded into
+   *  the Ballpark figure so the one row shows the bundle total (the add-ons don't get their
+   *  own sub-rows — the detail lives in the quick-view cart). 0 when there are no add-ons. */
+  readonly extrasTotal = input<number>(0);
+  /** How many add-ons are bundled under this line — drives the "includes N add-on(s)" hint. */
+  readonly addonCount = input<number>(0);
   /** Display markup (1 + margin%) — hard-cost lines show the marked-up price the
    *  client sees; the raw supplier price stays in the inbox. Fees pass 1. */
   readonly markup = input<number>(1);
@@ -134,7 +151,12 @@ export class EstimateItemRowComponent {
   protected readonly canEdit = computed(() => editable(this.line()));
   protected readonly canInstall = computed(() => hasInstall(this.line()));
   protected readonly installed = computed(() => isInstalled(this.line()));
-  protected readonly cost = computed(() => lineCost(this.line()));
+  protected readonly cost = computed(() => lineCost(this.line()) + this.extrasTotal());
+  /** A "package" line — a priceless container whose cost lives entirely on its add-ons
+   *  (pV2-ADDONS-02, Liam 2026-11-28). Its own qty + rate are meaningless (£0 × n = £0), so
+   *  they're hidden; the Ballpark figure is the add-on roll-up, and the counts live on the
+   *  add-on lines in the cart. */
+  protected readonly isPackage = computed(() => unitPrice(this.line()) === 0 && this.addonCount() > 0);
   /** Marked-up unit price + line total for display (raw × markup). Unit uses the
    *  volume-tier price at the current qty (BE-00105) so unit × qty reconciles
    *  with the displayed line total. */
@@ -145,4 +167,17 @@ export class EstimateItemRowComponent {
   /** Bold the pill when the line is on the agency (the supplier sent last) — Liam 2026-10-30. */
   protected needsYou(): boolean { return needsYou(this.line(), 'buyer'); }
   protected unitText(): string { return unitPlain(this.line().unit); }
+  /** The per-unit rate suffix — the SHARED label ("per week", "per guest", "" for each), so
+   *  'time' resolves to its timeUnit (not the raw "time") and per_guest reads once, not
+   *  "per per guest" (Liam 2026-11-28). */
+  protected unitLabel(): string {
+    const l = this.line();
+    return unitLabelFor(l.unit, l.timeUnit, l.serves, (l.attributes as { capacity?: number } | null)?.capacity ?? null);
+  }
+  /** 2 decimals only when the rate is fractional ("£27.40 per guest", "£1,800 per week") —
+   *  avoids "£1,800.00" on round rates while keeping the pence on a per-guest rate. */
+  protected rateDigits(): string {
+    const v = this.displayUnit();
+    return Math.abs(v - Math.round(v)) < 0.005 ? '1.0-0' : '1.2-2';
+  }
 }

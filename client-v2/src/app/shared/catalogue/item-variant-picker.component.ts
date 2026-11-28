@@ -119,6 +119,9 @@ export class ItemVariantPickerComponent {
   /** Show the picker's own configured-price line. Off when the host surfaces the
    *  price elsewhere — e.g. Quick View's "Add to ballpark · £…" button (Liam 2026-11-23). */
   readonly showPrice = input<boolean>(true);
+  /** Pre-seed the selection (e.g. a project line's chosen variant shown read-only) — overrides
+   *  the default first-value pick. Keyed by dimension name, matching the matrix (Liam 2026-11-28). */
+  readonly initialSelection = input<Record<string, string> | null>(null);
   /** The resolved selection (null until every dimension is chosen). */
   readonly selectionChange = output<VariantSelection | null>();
   /** pV2-STORE-IMAGE-VARIANTS-01 — the image for the current pick (the most specific
@@ -166,11 +169,18 @@ export class ItemVariantPickerComponent {
     // opens pre-configured. PICKLIST: start EMPTY on a "Select {group}" placeholder so the
     // buyer sees the base item cover before picking (Liam 2026-11-25).
     effect(() => {
+      const dims = this.matrix()?.dimensions ?? [];
+      // A seeded selection (a project line's chosen variant) wins — keep only values that
+      // still exist in the matrix, so a stale option can't desync the picker.
+      const seed = this.initialSelection();
+      if (seed && Object.keys(seed).length) {
+        const kept: Record<string, string> = {};
+        for (const d of dims) if (d.values?.some((v) => v.value === seed[d.name])) kept[d.name] = seed[d.name];
+        if (Object.keys(kept).length) { this.selected.set(kept); return; }
+      }
       const def: Record<string, string> = {};
       if (this.presentation() !== 'picklist') {
-        for (const d of (this.matrix()?.dimensions ?? [])) {
-          if (d.values?.length) def[d.name] = d.values[0].value;
-        }
+        for (const d of dims) if (d.values?.length) def[d.name] = d.values[0].value;
       }
       this.selected.set(def);
     });

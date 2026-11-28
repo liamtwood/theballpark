@@ -135,8 +135,13 @@ export function quoteLineToCatalogueItem(l: QuoteLine): CatalogueItem {
     installDescription: l.installDescription,
     basePrice: l.basePrice,
     unit: l.unit,
+    timeUnit: l.timeUnit ?? null,
     serves: l.serves,
     coverUrl: l.imageUrl,
+    // Carry the variant context so the project Quick-view renders the picker with the line's
+    // chosen variant pre-selected (Liam 2026-11-28).
+    attributes: l.attributes ?? null,
+    children: l.children ?? [],
     categoryId: l.categoryId ?? '',
     subcategoryId: null,
     supplierId: l.supplierId ?? '',

@@ -152,8 +152,22 @@ export class ProjectService {
     itemId: string,
     variant: { values: Record<string, string>; upcharge: number; label: string } | null = null,
     quantity?: number,
+    extras?: { itemId: string; quantity: number }[],
   ): Observable<QuoteLine> {
-    return this.api.post<QuoteLine>(`/api/projects-v2/${projectId}/items`, { itemId, variant, quantity });
+    // extras (pV2-ADDONS-02) → each a `kind='addon'` line added in the same request.
+    return this.api.post<QuoteLine>(`/api/projects-v2/${projectId}/items`, { itemId, variant, quantity, extras });
+  }
+
+  /** pV2-ADDONS-02 full edit — reconcile a parent line's add-on bundle to this complete
+   *  desired set (adds new, removes dropped, updates qty). Returns the parent line. */
+  setLineExtras(
+    projectId: string,
+    lineId: string,
+    quantity: number,
+    extras: { itemId: string; quantity: number }[],
+  ): Observable<QuoteLine> {
+    // quantity = the parent line's qty; extras = the complete desired add-on set.
+    return this.api.put<QuoteLine>(`/api/projects-v2/${projectId}/items/${lineId}/extras`, { quantity, extras });
   }
 
   /** pV2-INVITE-SUPPLIER-01 — the project's category buckets (invite dialog). */

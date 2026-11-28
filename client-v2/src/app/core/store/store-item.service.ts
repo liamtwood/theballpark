@@ -17,7 +17,7 @@ export interface VariantRow {
   unit: string | null;
   serves: number | null;
   time_unit?: string | null;
-  attributes: { color?: string | null; capacity?: number | null; size?: string | null } | null;
+  attributes: { color?: string | null; capacity?: number | null; size?: string | null; qty?: number | string | null; lock?: boolean | null } | null;
   images: GalleryImage[] | null;
 }
 export interface VariantInput {
@@ -25,6 +25,8 @@ export interface VariantInput {
   name: string;
   description?: string | null;
   cost?: number | null;
+  qty?: number | string | null;
+  lock?: boolean;
   unit?: string | null;
   serves?: number | null;
   capacity?: number | null;

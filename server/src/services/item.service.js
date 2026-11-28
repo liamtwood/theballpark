@@ -539,6 +539,9 @@ async function saveChildren(orgId, itemId, children, type = 'variant') {
         ...(v.capacity != null && v.capacity !== '' ? { capacity: Number(v.capacity) } : {}),
         ...(v.size ? { size: String(v.size) } : {}),
         ...(v.color ? { color: String(v.color) } : {}),
+        // pV2-ADDONS-02 — a bundle part's default qty + per-part lock (buyer can't change qty).
+        ...(v.qty != null && v.qty !== '' ? { qty: Number(v.qty) } : {}),
+        ...(v.lock ? { lock: true } : {}),
       });
       const imgs = JSON.stringify(Array.isArray(v.images) ? v.images : []);
       if (v.id && keep.has(v.id)) {

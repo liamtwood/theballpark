@@ -58,6 +58,13 @@ export interface SupplierInviteResult {
 export interface QuoteLine {
   id: string;
   itemId: string;
+  /** The item's time unit (week/day/hour) so the rate reads "per week" not "per time". */
+  timeUnit?: string | null;
+  /** pV2-ADDONS-02 — bundle linkage. An add-on child carries its parent line's id in
+   *  `parentId` and `kind='addon'`; a top-level line has both null. The client nests
+   *  the children under their parent in the quote + rail. */
+  parentId?: string | null;
+  kind?: string | null;
   /** pV2-CUSTOMS-01: a custom line has no catalogue backing / supplier. */
   isCustom: boolean;
   name: string | null;
@@ -68,6 +75,10 @@ export interface QuoteLine {
    *  Null for custom lines / items without tiers. Only apply on an un-negotiated
    *  line — see `negotiated` (pV2-PRICING-SSOT-01 Part A 2a). */
   priceTiers?: PriceTier[] | null;
+  /** The snapshot attributes + the live variant/add-on children — so the project Quick-view
+   *  can render the variant picker with this line's chosen variant pre-selected (Liam 2026-11-28). */
+  attributes?: Record<string, unknown> | null;
+  children?: unknown[];
   /** pV2-PRICING-SSOT-01 — the line has a NEGOTIATED per-unit rate
    *  (project_items.price_current IS NOT NULL). `basePrice` already resolves to
    *  it; this flag tells the pricing module to suppress list tiers (a negotiated
@@ -206,6 +217,58 @@ export function groupByCategory(lines: QuoteLine[]): QuoteGroup[] {
     byCat.set(id, g);
   }
   return [...byCat.values()];
+}
+
+/** A category's lines sub-grouped by supplier — a thin "<Supplier> · <City>" band over its
+ *  items. SHARED by the Ballpark quote (Estimate tab) and the cart rail so both group the
+ *  same way (Liam 2026-11-28). The band* fields are set only by the active-project supplier-
+ *  first view (where the inner band is a category instead). */
+export interface SupplierGroup {
+  supplierId: string;
+  supplierName: string | null;
+  supplierCity: string | null;
+  supplierStatus?: 'active' | 'pending' | null;
+  items: QuoteLine[];
+  bandLabel?: string;
+  bandIcon?: string | null;
+  bandCategoryId?: string;
+}
+
+/** Sub-group lines by supplier, in first-appearance order. */
+export function bySupplier(items: QuoteLine[]): SupplierGroup[] {
+  const out: SupplierGroup[] = [];
+  const idx = new Map<string, SupplierGroup>();
+  for (const l of items) {
+    const key = l.supplierId ?? '';
+    let g = idx.get(key);
+    if (!g) {
+      g = { supplierId: key, supplierName: l.supplierName ?? null, supplierCity: l.supplierCity ?? null, supplierStatus: l.supplierStatus ?? null, items: [] };
+      idx.set(key, g);
+      out.push(g);
+    }
+    g.items.push(l);
+  }
+  return out;
+}
+
+/** pV2-ADDONS-02 — the top-level lines the quote + rail iterate (add-on children are
+ *  nested under their parent, not listed as peers). */
+export function topLines(lines: QuoteLine[]): QuoteLine[] {
+  return lines.filter((l) => l.parentId == null);
+}
+
+/** pV2-ADDONS-02 — parent line id → its add-on child lines, so each surface can render
+ *  the bundle indented beneath its parent. */
+export function addonsByParent(lines: QuoteLine[]): Map<string, QuoteLine[]> {
+  const m = new Map<string, QuoteLine[]>();
+  for (const l of lines) {
+    if (l.parentId != null && l.kind === 'addon') {
+      const arr = m.get(l.parentId) ?? [];
+      arr.push(l);
+      m.set(l.parentId, arr);
+    }
+  }
+  return m;
 }
 
 /** Full project detail (PROJECTS-02 — the inside-project view). */

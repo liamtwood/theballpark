@@ -104,6 +104,7 @@ const RESOLVED_FROM = resolvedFrom(SELF_QUOTE_PRED);
 // price_current / base_price) so the estimate can run the SQL mirror over it.
 const RESOLVED_COLS = `
   pi0.id, pi0.project_id, pi0.project_category_id, pi0.item_id, pi0.created_at,
+  pi0.parent_id, pi0.kind,
   (pi0.item_id IS NULL)                                   AS is_custom,
   pi0.installed                                           AS installed,
   pi0.base_price                                          AS base_price,
@@ -159,7 +160,9 @@ function cascadeSql(where) {
                    FROM ${RESOLVED_FROM}
                   WHERE pi0.project_id = p.id
                     AND pi0.deleted_at IS NULL
-                    AND pi0.parent_id IS NULL ) pi      -- no dormant buildup children
+                    -- top-level lines + their add-on children (pV2-ADDONS-02 bundle); the
+                    -- dormant buildup/component children (parent_id, non-addon) stay excluded.
+                    AND (pi0.parent_id IS NULL OR pi0.kind = 'addon') ) pi
           LEFT JOIN items i ON i.id = pi.item_id        -- live tiers + install fallback
       ) x
   ) sub
@@ -181,8 +184,18 @@ function quoteLineJoin(overlayFrom) {
          i.name AS lib_name, i.description AS lib_description, i.base_price AS lib_base_price,
          i.install_description AS lib_install_description, i.images AS lib_images,
          i.attributes -> 'price_tiers' AS price_tiers,
+         -- The live item's variant/add-on CHILDREN, so the project Quick-view can render the
+         -- variant picker (with the line's chosen variant pre-selected) — mirrors the marketplace
+         -- projection (pV2-STORE-VARIANT-CHILDREN-01; Liam 2026-11-28).
+         (SELECT COALESCE(json_agg(json_build_object(
+                   'id', ch.id, 'bpin', ch.bpin, 'name', ch.name, 'description', ch.description,
+                   'cost', ch.base_price, 'unit', ch.unit, 'serves', ch.serves, 'timeUnit', ch.time_unit,
+                   'attributes', ch.attributes, 'images', ch.images, 'type', ch.type
+                 ) ORDER BY ch.sort_order NULLS LAST, ch.created_at), '[]'::json)
+            FROM items ch WHERE ch.parent_item_id = pi0.item_id
+              AND ch.type IN ('variant', 'addon') AND ch.deleted_at IS NULL) AS children,
          i.install_cost AS i_install_cost, i.install_description AS i_install_description,
-         i.install_unit AS i_install_unit, i.serves AS i_serves,
+         i.install_unit AS i_install_unit, i.serves AS i_serves, i.time_unit AS time_unit,
          -- Catalogue lines: the item owner. Custom lines: the supplier asked to
          -- cost it (0033; NULL = the agent's own line).
          COALESCE(i.org_id, pi0.requested_provider_org_id) AS supplier_id,
@@ -246,10 +259,18 @@ function toQuoteLine(row) {
   return {
     id: row.id, // project_items row id — the ONE key every per-line mutation uses
     itemId: row.item_id,
+    // pV2-ADDONS-02 — bundle linkage: addon children carry parentId (their parent line's
+    // id) + kind='addon'; a top-level line has parentId null / kind null.
+    parentId: row.parent_id ?? null,
+    kind: row.kind ?? null,
     isCustom: !!row.is_custom, // derived item_id IS NULL
     name: row.name,
     description: row.description ?? row.i_description ?? null,
     basePrice,
+    // The snapshot attributes + the live variant/add-on children — so the project Quick-view
+    // can render the variant picker with the line's chosen variant pre-selected (Liam 2026-11-28).
+    attributes: row.attributes ?? null,
+    children: Array.isArray(row.children) ? row.children : [],
     priceTiers: row.price_tiers ?? null, // live catalogue tiers (null for custom)
     negotiated: row.price_current != null, // suppresses list tiers in the module
     flatTotal: row.flat_total == null ? null : Number(row.flat_total),
@@ -259,6 +280,9 @@ function toQuoteLine(row) {
     installUnit: row.install_unit ?? row.i_install_unit ?? null,
     installed: row.installed ?? null,
     unit: row.unit,
+    // The live item's time unit (week/day/…) so the line's rate reads "per week" not
+    // "per time" (display only — frozen snapshot is the flagged follow-up).
+    timeUnit: row.time_unit ?? null,
     // Unit-driven "serves" (platter pack size). Catalogue-sourced for now; the
     // project-item snapshot is the flagged follow-up (Liam's "use the project item").
     serves: row.i_serves != null ? Number(row.i_serves) : null,
@@ -415,7 +439,10 @@ async function listItems(orgId, projectId) {
   if (!owns.rows.length) return null;
   const r = await pool.query(
     `${QUOTE_LINE_JOIN}
-      WHERE pi0.project_id = $1 AND pi0.deleted_at IS NULL AND pi0.parent_id IS NULL
+      WHERE pi0.project_id = $1 AND pi0.deleted_at IS NULL
+        -- top-level lines + their add-on children (pV2-ADDONS-02 bundle); the client nests
+        -- the children under their parent. Order so a child follows its parent.
+        AND (pi0.parent_id IS NULL OR pi0.kind = 'addon')
       ORDER BY c.name NULLS LAST, pi0.created_at ASC`,
     [projectId]
   );
@@ -522,14 +549,89 @@ async function listBallparkTotals(orgId) {
 
 // ── writes ─────────────────────────────────────────────────────────────────
 
+/** Clone ONE catalogue item into a project_items line (the freeze clone) — shared by
+ *  the parent add and each add-on extra (pV2-ADDONS-02), so the two can't drift.
+ *  Idempotent on (project, item): a live clone's id is returned as-is; a soft-deleted
+ *  one is revived. `kind` tags the line ('addon' for an extra, null for a normal add).
+ *  Returns the row id, or null if the item isn't RLS-visible. Assumes an OPEN
+ *  transaction (`client`) and an already-validated project (`proj` = its row). */
+async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, quantity, kind, parentId = null }) {
+  const variantJson = normaliseVariant(variant);
+
+  // Existing clone for this (project, item)? Lock it. Live → reuse (idempotent
+  // re-add); soft-deleted → revive below.
+  const existing = await client.query(
+    `SELECT id, deleted_at FROM project_items
+      WHERE project_id = $1 AND item_id = $2 FOR UPDATE`,
+    [projectId, itemId]
+  );
+  const live = existing.rows.find((r) => r.deleted_at === null);
+  if (live) return live.id;
+
+  // Snapshot the catalogue item (RLS gates visibility → null if not readable).
+  const snap = await client.query(
+    `SELECT i.name, i.description, i.attributes, i.unit, i.base_price, i.serves,
+            i.install_description, i.install_cost, i.install_unit, i.images, i.category_id,
+            COALESCE(i.currency, o.default_currency) AS currency
+       FROM items i LEFT JOIN orgs o ON o.id = i.org_id
+      WHERE i.id = $1 AND i.deleted_at IS NULL`,
+    [itemId]
+  );
+  if (!snap.rows.length) return null;
+  const s = snap.rows[0];
+  const qty = quantity != null && quantity >= 1 ? Math.floor(quantity)
+    : defaultQuantity(s.unit, s.serves, proj);
+  const pcid = await resolveProjectCategory(client, projectId, s.category_id);
+  const image = heroFromImages(s.images);
+  const attrs = JSON.stringify(s.attributes || {});
+
+  const dead = existing.rows.find((r) => r.deleted_at !== null);
+  let rowId;
+  if (dead) {
+    const up = await client.query(
+      `UPDATE project_items SET
+         deleted_at = NULL, deleted_by = NULL, status = 'active', kind = $15, parent_id = $16,
+         project_category_id = $2, name = $3, description = $4, attributes = $5::jsonb,
+         unit = $6, currency = $7, base_price = $8,
+         install_description = $9, install_cost = $10, install_unit = $11,
+         image_url = $12, variant = $13::jsonb, quantity = $14, updated_at = NOW()
+        WHERE id = $1 RETURNING id`,
+      [dead.id, pcid, s.name, s.description, attrs, s.unit, s.currency, s.base_price,
+       s.install_description, s.install_cost, s.install_unit, image, variantJson || '{}', qty, kind, parentId]
+    );
+    rowId = up.rows[0].id;
+  } else {
+    const ins = await client.query(
+      `INSERT INTO project_items
+         (org_id, project_id, project_category_id, item_id, name, description, attributes,
+          quantity, unit, currency, base_price, variant,
+          install_description, install_cost, install_unit, image_url, status, kind, parent_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,'active',$17,$18)
+       RETURNING id`,
+      [orgId, projectId, pcid, itemId, s.name, s.description, attrs,
+       qty, s.unit, s.currency, s.base_price, variantJson || '{}',
+       s.install_description, s.install_cost, s.install_unit, image, kind, parentId]
+    );
+    rowId = ins.rows[0].id;
+  }
+  // AI provenance (1:1). A manual marketplace add = source 'catalogue'.
+  await client.query(
+    `INSERT INTO project_item_matches (org_id, project_item_id, source)
+     VALUES ($1, $2, 'catalogue') ON CONFLICT (project_item_id) DO NOTHING`,
+    [orgId, rowId]
+  );
+  return rowId;
+}
+
 /** Add a catalogue item to the project — a FREEZE clone of the item's full
  *  definition into project_items (item_id = provenance; immune to later
  *  catalogue edits), plus a project_item_matches provenance row (source
  *  'catalogue'). Idempotent: a live clone of the same item is returned as-is; a
  *  soft-deleted one is revived (re-cloned). Returns the line, or null if the
- *  project isn't the org's / the item isn't visible. Atomic (Rule 1). */
-async function addItem(orgId, projectId, itemId, variant = null, quantity = null) {
-  const variantJson = normaliseVariant(variant);
+ *  project isn't the org's / the item isn't visible. Atomic (Rule 1).
+ *  `extras` (pV2-ADDONS-02) = chosen add-ons, each cloned as its own `kind='addon'`
+ *  line in the same transaction. */
+async function addItem(orgId, projectId, itemId, variant = null, quantity = null, extras = null) {
   return withTransaction(async (client) => {
     const proj = await client.query(
       `SELECT guest_count, duration_days FROM projects
@@ -538,69 +640,111 @@ async function addItem(orgId, projectId, itemId, variant = null, quantity = null
     );
     if (!proj.rows.length) return null;
 
-    // Existing clone for this (project, item)? Lock it. Live → return as-is
-    // (idempotent re-add); soft-deleted → revive below.
-    const existing = await client.query(
-      `SELECT id, deleted_at FROM project_items
-        WHERE project_id = $1 AND item_id = $2 FOR UPDATE`,
-      [projectId, itemId]
-    );
-    const live = existing.rows.find((r) => r.deleted_at === null);
-    if (live) return lineById(client, live.id);
-
-    // Snapshot the catalogue item (RLS gates visibility → 404 if not readable).
-    const snap = await client.query(
-      `SELECT i.name, i.description, i.attributes, i.unit, i.base_price, i.serves,
-              i.install_description, i.install_cost, i.install_unit, i.images, i.category_id,
-              COALESCE(i.currency, o.default_currency) AS currency
-         FROM items i LEFT JOIN orgs o ON o.id = i.org_id
-        WHERE i.id = $1 AND i.deleted_at IS NULL`,
+    // Resolve a variant-CHILD add → its PARENT + the child as the chosen variant (Liam
+    // 2026-11-27). A variant option (a colour/package row) is NOT independently sellable —
+    // its price/tiers live on the parent — so added bare it lands as a £0 orphan named after
+    // the option. Snapshot the parent instead and record the option as the line's variant,
+    // identical to picking it in the parent's variant picker.
+    const ch = (await client.query(
+      `SELECT c.parent_item_id, c.name AS child_name, c.base_price AS child_price,
+              p.base_price AS parent_base,
+              COALESCE(NULLIF(p.attributes #>> '{packages_meta,label}', ''), 'Package') AS dim
+         FROM items c JOIN items p ON p.id = c.parent_item_id AND p.deleted_at IS NULL
+        WHERE c.id = $1 AND c.type = 'variant' AND c.deleted_at IS NULL`,
       [itemId]
-    );
-    if (!snap.rows.length) return null;
-    const s = snap.rows[0];
-    const qty = quantity != null && quantity >= 1 ? Math.floor(quantity)
-      : defaultQuantity(s.unit, s.serves, proj.rows[0]);
-    const pcid = await resolveProjectCategory(client, projectId, s.category_id);
-    const image = heroFromImages(s.images);
-    const attrs = JSON.stringify(s.attributes || {});
-
-    const dead = existing.rows.find((r) => r.deleted_at !== null);
-    let rowId;
-    if (dead) {
-      const up = await client.query(
-        `UPDATE project_items SET
-           deleted_at = NULL, deleted_by = NULL, status = 'active',
-           project_category_id = $2, name = $3, description = $4, attributes = $5::jsonb,
-           unit = $6, currency = $7, base_price = $8,
-           install_description = $9, install_cost = $10, install_unit = $11,
-           image_url = $12, variant = $13::jsonb, quantity = $14, updated_at = NOW()
-          WHERE id = $1 RETURNING id`,
-        [dead.id, pcid, s.name, s.description, attrs, s.unit, s.currency, s.base_price,
-         s.install_description, s.install_cost, s.install_unit, image, variantJson || '{}', qty]
-      );
-      rowId = up.rows[0].id;
-    } else {
-      const ins = await client.query(
-        `INSERT INTO project_items
-           (org_id, project_id, project_category_id, item_id, name, description, attributes,
-            quantity, unit, currency, base_price, variant,
-            install_description, install_cost, install_unit, image_url, status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,'active')
-         RETURNING id`,
-        [orgId, projectId, pcid, itemId, s.name, s.description, attrs,
-         qty, s.unit, s.currency, s.base_price, variantJson || '{}',
-         s.install_description, s.install_cost, s.install_unit, image]
-      );
-      rowId = ins.rows[0].id;
+    )).rows[0];
+    if (ch) {
+      itemId = ch.parent_item_id;
+      const childPrice = Number(ch.child_price) || 0;
+      const parentBase = Number(ch.parent_base) || 0;
+      // Absolute-priced option → upcharge carries its price (over the parent base); a free-pick
+      // option (no price) → 0, so the line falls to the parent's base/volume-tier guide.
+      variant = { label: ch.child_name, values: { [ch.dim]: ch.child_name }, upcharge: childPrice ? childPrice - parentBase : 0 };
     }
-    // AI provenance (1:1). A manual marketplace add = source 'catalogue'.
-    await client.query(
-      `INSERT INTO project_item_matches (org_id, project_item_id, source)
-       VALUES ($1, $2, 'catalogue') ON CONFLICT (project_item_id) DO NOTHING`,
-      [orgId, rowId]
+    // Clone the parent into its line (variant resolved above).
+    const parentRowId = await cloneItemLine(client, {
+      orgId, projectId, proj: proj.rows[0], itemId, variant, quantity, kind: null,
+    });
+    if (parentRowId === null) return null;
+
+    // pV2-ADDONS-02 — each chosen add-on extra becomes a `kind='addon'` CHILD of the
+    // parent line (parent_id = the parent row). The bundle stays one unit: it sums in the
+    // estimate (which now includes kind='addon' children), cascade-removes with the parent,
+    // and outreach sends the single parent item. Variant resolution is parent-only.
+    for (const ex of extras ?? []) {
+      await cloneItemLine(client, {
+        orgId, projectId, proj: proj.rows[0], itemId: ex.itemId,
+        variant: null, quantity: ex.quantity ?? null, kind: 'addon', parentId: parentRowId,
+      });
+    }
+    return lineById(client, parentRowId);
+  });
+}
+
+/** Reconcile a parent line's add-on bundle to a desired set (pV2-ADDONS-02 full edit) —
+ *  the quick-view's "Update ballpark". `extras` = the complete desired list of
+ *  [{ itemId, quantity }]; this adds the newly-chosen, removes the dropped, and updates
+ *  quantities on the kept, all in one transaction. Keyed on the add-on's catalogue
+ *  item_id. Returns the refreshed parent line, or null if the project / parent line isn't
+ *  the org's. The parent must be a top-level line (its own add-ons can't nest further). */
+async function setLineExtras(orgId, projectId, lineId, extras, quantity = null) {
+  return withTransaction(async (client) => {
+    const proj = await client.query(
+      `SELECT guest_count, duration_days FROM projects
+        WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`,
+      [projectId, orgId]
     );
-    return lineById(client, rowId);
+    if (!proj.rows.length) return null;
+    // The parent line must exist, be live, and be top-level (parent_id IS NULL).
+    const parent = await client.query(
+      `SELECT id FROM project_items
+        WHERE id = $1 AND project_id = $2 AND deleted_at IS NULL AND parent_id IS NULL
+        FOR UPDATE`,
+      [lineId, projectId]
+    );
+    if (!parent.rows.length) return null;
+
+    // Set the parent's qty (the cart's parent-row stepper) when supplied.
+    if (quantity != null && quantity >= 1) {
+      await client.query(
+        `UPDATE project_items SET quantity = $2, updated_at = NOW() WHERE id = $1`,
+        [lineId, Math.floor(quantity)]
+      );
+    }
+
+    // Current add-on children → item_id → { id, quantity }.
+    const current = await client.query(
+      `SELECT id, item_id, quantity FROM project_items
+        WHERE parent_id = $1 AND kind = 'addon' AND deleted_at IS NULL FOR UPDATE`,
+      [lineId]
+    );
+    const byItem = new Map(current.rows.map((r) => [r.item_id, r]));
+    const desired = new Map((extras ?? []).map((e) => [e.itemId, e.quantity ?? null]));
+
+    // Remove the dropped (soft-delete).
+    for (const row of current.rows) {
+      if (!desired.has(row.item_id)) {
+        await client.query(
+          `UPDATE project_items SET deleted_at = NOW() WHERE id = $1`, [row.id]
+        );
+      }
+    }
+    // Add the new, update quantity on the kept.
+    for (const [itemId, qty] of desired) {
+      const have = byItem.get(itemId);
+      if (!have) {
+        await cloneItemLine(client, {
+          orgId, projectId, proj: proj.rows[0], itemId,
+          variant: null, quantity: qty, kind: 'addon', parentId: lineId,
+        });
+      } else if (qty != null && qty >= 1 && Math.floor(qty) !== Number(have.quantity)) {
+        await client.query(
+          `UPDATE project_items SET quantity = $2, updated_at = NOW() WHERE id = $1`,
+          [have.id, Math.floor(qty)]
+        );
+      }
+    }
+    return lineById(client, lineId);
   });
 }
 
@@ -793,9 +937,13 @@ async function removeItem(orgId, projectId, lineId) {
     [projectId, orgId]
   );
   if (!owns.rows.length) return null;
+  // pV2-ADDONS-02 — removing a parent takes its add-on children with it (the bundle
+  // travels as one). Soft-delete is used throughout, so the FK's ON DELETE CASCADE
+  // never fires; do it in one UPDATE (the line itself OR its addon children).
   const r = await pool.query(
     `UPDATE project_items SET deleted_at = NOW()
-      WHERE project_id = $1 AND id = $2 AND deleted_at IS NULL RETURNING id`,
+      WHERE project_id = $1 AND deleted_at IS NULL
+        AND (id = $2 OR (parent_id = $2 AND kind = 'addon')) RETURNING id`,
     [projectId, lineId]
   );
   return r.rows.length > 0;
@@ -848,7 +996,7 @@ async function ensureProjectCategory(orgId, projectId, catalogueId) {
 
 module.exports = {
   listProjectCategories, ensureProjectCategory,
-  listItems, getEstimate, listBallparkTotals, addItem, addCustomItem,
+  listItems, getEstimate, listBallparkTotals, addItem, addCustomItem, setLineExtras,
   updateItem, updateLineDetails, setQuoteDescription, removeItem,
   lineById, lineByIdForProvider, linesByIdsForProvider, toQuoteLine,
 };

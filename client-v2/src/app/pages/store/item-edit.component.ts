@@ -291,6 +291,7 @@ const WHATS_HOT = "What's Hot";
                   [rows]="addons()"
                   [selectedIndex]="selectedAddon()"
                   label="add-on"
+                  [presentation]="addonsMeta().presentation"
                   [showColor]="false"
                   [showCost]="true"
                   [currencySuffix]="currencySuffix()"
@@ -301,33 +302,34 @@ const WHATS_HOT = "What's Hot";
                   (add)="addAddon()"
                   (remove)="removeAddon($event)"
                   (patchRow)="patchAddon(selectedAddon(), $event.key, $event.value)"
-                  (reorder)="onChildReorder(addons, selectedAddon, $event)">
+                  (patchAt)="patchAddon($event.index, $event.key, $event.value)"
+                  (reorder)="onChildReorder(addons, selectedAddon, $event)"
+                  [imagesTpl]="addonImagesTpl" />
+                <ng-template #addonImagesTpl>
                   @if (selectedAddonRow(); as a) {
-                    <div childImages>
-                      <app-image-gallery
-                        entityType="item"
-                        [images]="a.images"
-                        [primaryUrl]="packageCoverUrl(a)"
-                        [showSetCover]="false"
-                        [searchSeed]="a.name || form().name"
-                        [editable]="true"
-                        [columns]="4" [tileAspect]="'1 / 1'" [maxSlots]="6"
-                        (imagesChange)="onAddonImagesChange($event)"
-                        (primarySet)="onAddonSetCover($event)"
-                      />
-                      <div class="bp-dropzone bp-dropzone--sm mt-2" [class.bp-dropzone--on]="addonDragOver()"
-                           (dragover)="$event.preventDefault(); addonDragOver.set(true)"
-                           (dragleave)="addonDragOver.set(false)"
-                           (drop)="onAddonDrop($event)"
-                           role="button" tabindex="0"
-                           (click)="azInput.click()" (keydown.enter)="azInput.click()">
-                        <input #azInput type="file" class="hidden" accept="image/*" multiple (change)="onAddonMultiFiles($any($event.target))" />
-                        <lucide-icon name="upload" [size]="18" [strokeWidth]="1.5" />
-                        <span class="bp-caption mt-1">{{ addonUploadingMulti() ? 'Uploading…' : 'Drop images to add several' }}</span>
-                      </div>
+                    <app-image-gallery
+                      entityType="item"
+                      [images]="a.images"
+                      [primaryUrl]="packageCoverUrl(a)"
+                      [showSetCover]="false"
+                      [searchSeed]="a.name || form().name"
+                      [editable]="true"
+                      [columns]="4" [tileAspect]="'1 / 1'" [maxSlots]="6"
+                      (imagesChange)="onAddonImagesChange($event)"
+                      (primarySet)="onAddonSetCover($event)"
+                    />
+                    <div class="bp-dropzone bp-dropzone--sm mt-2" [class.bp-dropzone--on]="addonDragOver()"
+                         (dragover)="$event.preventDefault(); addonDragOver.set(true)"
+                         (dragleave)="addonDragOver.set(false)"
+                         (drop)="onAddonDrop($event)"
+                         role="button" tabindex="0"
+                         (click)="azInput.click()" (keydown.enter)="azInput.click()">
+                      <input #azInput type="file" class="hidden" accept="image/*" multiple (change)="onAddonMultiFiles($any($event.target))" />
+                      <lucide-icon name="upload" [size]="18" [strokeWidth]="1.5" />
+                      <span class="bp-caption mt-1">{{ addonUploadingMulti() ? 'Uploading…' : 'Drop images to add several' }}</span>
                     </div>
                   }
-                </app-item-children-editor>
+                </ng-template>
               }
             }
           </div>
@@ -510,6 +512,7 @@ const WHATS_HOT = "What's Hot";
                   [rows]="packages()"
                   [selectedIndex]="selectedPackage()"
                   label="package"
+                  [presentation]="packagesMeta().presentation"
                   [showColor]="true"
                   [showCost]="soldAs() !== 'volume'"
                   [currencySuffix]="currencySuffix()"
@@ -520,36 +523,37 @@ const WHATS_HOT = "What's Hot";
                   (add)="addPackage()"
                   (remove)="removePackage($event)"
                   (patchRow)="patchPackage(selectedPackage(), $event.key, $event.value)"
-                  (reorder)="onChildReorder(packages, selectedPackage, $event)">
+                  (patchAt)="patchPackage($event.index, $event.key, $event.value)"
+                  (reorder)="onChildReorder(packages, selectedPackage, $event)"
+                  [imagesTpl]="packageImagesTpl" />
+                <ng-template #packageImagesTpl>
                   @if (selectedPackageRow(); as p) {
-                    <div childImages>
-                      <app-image-gallery
-                        entityType="item"
-                        [images]="p.images"
-                        [primaryUrl]="packageCoverUrl(p)"
-                        [showSetCover]="false"
-                        [searchSeed]="p.name || form().name"
-                        [editable]="true"
-                        [columns]="4"
-                        [tileAspect]="'1 / 1'"
-                        [maxSlots]="6"
-                        (imagesChange)="onPackageImagesChange($event)"
-                        (primarySet)="onPackageSetCover($event)"
-                      />
-                      <!-- Multi-image drop zone for this variant (Liam 2026-11-24). -->
-                      <div class="bp-dropzone bp-dropzone--sm mt-2" [class.bp-dropzone--on]="variantDragOver()"
-                           (dragover)="$event.preventDefault(); variantDragOver.set(true)"
-                           (dragleave)="variantDragOver.set(false)"
-                           (drop)="onVariantDrop($event)"
-                           role="button" tabindex="0"
-                           (click)="vzInput.click()" (keydown.enter)="vzInput.click()">
-                        <input #vzInput type="file" class="hidden" accept="image/*" multiple (change)="onVariantMultiFiles($any($event.target))" />
-                        <lucide-icon name="upload" [size]="18" [strokeWidth]="1.5" />
-                        <span class="bp-caption mt-1">{{ variantUploadingMulti() ? 'Uploading…' : 'Drop images to add several' }}</span>
-                      </div>
+                    <app-image-gallery
+                      entityType="item"
+                      [images]="p.images"
+                      [primaryUrl]="packageCoverUrl(p)"
+                      [showSetCover]="false"
+                      [searchSeed]="p.name || form().name"
+                      [editable]="true"
+                      [columns]="4"
+                      [tileAspect]="'1 / 1'"
+                      [maxSlots]="6"
+                      (imagesChange)="onPackageImagesChange($event)"
+                      (primarySet)="onPackageSetCover($event)"
+                    />
+                    <!-- Multi-image drop zone for this variant (Liam 2026-11-24). -->
+                    <div class="bp-dropzone bp-dropzone--sm mt-2" [class.bp-dropzone--on]="variantDragOver()"
+                         (dragover)="$event.preventDefault(); variantDragOver.set(true)"
+                         (dragleave)="variantDragOver.set(false)"
+                         (drop)="onVariantDrop($event)"
+                         role="button" tabindex="0"
+                         (click)="vzInput.click()" (keydown.enter)="vzInput.click()">
+                      <input #vzInput type="file" class="hidden" accept="image/*" multiple (change)="onVariantMultiFiles($any($event.target))" />
+                      <lucide-icon name="upload" [size]="18" [strokeWidth]="1.5" />
+                      <span class="bp-caption mt-1">{{ variantUploadingMulti() ? 'Uploading…' : 'Drop images to add several' }}</span>
                     </div>
                   }
-                </app-item-children-editor>
+                </ng-template>
               </div>
               }
               }
@@ -999,7 +1003,7 @@ export class ItemEditComponent {
     }
     this.packagesMeta.set({ ...seed.meta, soldAs: code });
     if (willReplaceRows) {
-      this.packages.set(seed.rows.map((r) => ({ name: r.name, description: '', cost: '', unit: seed.rowUnit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: r.color ?? '' })));
+      this.packages.set(seed.rows.map((r) => ({ name: r.name, description: '', cost: '', qty: '1', lock: false, unit: seed.rowUnit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: r.color ?? '' })));
       this.selectedPackage.set(0);
     }
     this.scheduleSave();
@@ -1356,6 +1360,8 @@ export class ItemEditComponent {
           name: typeof p['name'] === 'string' ? p['name'] : '',
           description: typeof p['description'] === 'string' ? p['description'] : '',
           cost: p['cost'] == null ? '' : String(p['cost']),
+          qty: p['qty'] == null ? '1' : String(p['qty']),
+          lock: p['lock'] === true,
           unit: typeof p['unit'] === 'string' ? p['unit'] : '',
           serves: p['serves'] == null ? '' : String(p['serves']),
           capacity: p['capacity'] == null ? '' : String(p['capacity']),
@@ -1435,7 +1441,7 @@ export class ItemEditComponent {
   // ── Packages (child "variant" items) — chips + per-row form (pV2-STORE-PACKAGES-01) ──
   protected addPackage(): void {
     const unit = this.soldAs() === 'spaces' ? 'capacity' : ''; // spaces default to a capacity
-    this.packages.update((p) => [...p, { name: '', description: '', cost: '', unit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
+    this.packages.update((p) => [...p, { name: '', description: '', cost: '', qty: '1', lock: false, unit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
     this.selectedPackage.set(this.packages().length - 1); // edit the new one
     this.scheduleSave();
   }
@@ -1445,13 +1451,13 @@ export class ItemEditComponent {
     this.scheduleSave();
   }
   protected patchPackage(i: number, key: keyof PackageRow, val: string): void {
-    this.packages.update((p) => p.map((r, x) => (x === i ? { ...r, [key]: val } : r)));
+    this.packages.update((p) => p.map((r, x) => (x === i ? { ...r, [key]: key === 'lock' ? val === 'true' : val } : r)));
     this.scheduleSave();
   }
 
   // ── Add-ons (child items, type='addon') — same editor, own list (pV2-ADDONS-01) ──
   protected addAddon(): void {
-    this.addons.update((a) => [...a, { name: '', description: '', cost: '', unit: '', serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
+    this.addons.update((a) => [...a, { name: '', description: '', cost: '', qty: '1', lock: false, unit: '', serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
     this.selectedAddon.set(this.addons().length - 1);
     this.scheduleSave();
   }
@@ -1461,7 +1467,7 @@ export class ItemEditComponent {
     this.scheduleSave();
   }
   protected patchAddon(i: number, key: keyof PackageRow, val: string): void {
-    this.addons.update((a) => a.map((r, x) => (x === i ? { ...r, [key]: val } : r)));
+    this.addons.update((a) => a.map((r, x) => (x === i ? { ...r, [key]: key === 'lock' ? val === 'true' : val } : r)));
     this.scheduleSave();
   }
 
@@ -1775,6 +1781,8 @@ export class ItemEditComponent {
         name: p.name.trim(),
         description: p.description.trim() || null,
         cost: p.cost === '' ? null : Number(p.cost),
+        qty: p.qty === '' ? null : Number(p.qty),
+        lock: !!p.lock,
         unit: p.unit || null,
         serves: p.serves === '' ? null : Number(p.serves),
         capacity: p.capacity === '' ? null : Number(p.capacity),
@@ -1789,9 +1797,12 @@ export class ItemEditComponent {
   private childToPackageRow(v: VariantRow): PackageRow {
     return {
       id: v.id,
+      bpin: v.bpin ?? '',
       name: v.name ?? '',
       description: v.description ?? '',
       cost: v.base_price == null ? '' : String(v.base_price),
+      qty: v.attributes?.qty == null ? '1' : String(v.attributes.qty),
+      lock: v.attributes?.lock === true,
       unit: v.unit ?? '',
       serves: v.serves == null ? '' : String(v.serves),
       capacity: v.attributes?.capacity == null ? '' : String(v.attributes.capacity),

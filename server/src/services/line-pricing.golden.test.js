@@ -106,6 +106,9 @@ const CASES = [
   { name: 'variant upcharge on base', on: ['estimate'], row: { base_price: 10, variant_upcharge: 2, quantity: 3 } },
   { name: 'variant upcharge on tier (2.99+0.5)', on: ['estimate'], row: { base_price: 3.75, tiers: TIERS, variant_upcharge: 0.5, quantity: 100 } },
   { name: 'variant upcharge suppressed by negotiated', on: ['estimate', 'revised'], row: { base_price: 3.75, price_current: 5, variant_upcharge: 2, tiers: TIERS, quantity: 200 } },
+  // NULL base + upcharge: an absolute-priced variant (Silver etc.) whose price lives entirely in
+  // the upcharge. Guards the SQL NULL-arithmetic drift (NULL + upcharge = NULL) — Liam 2026-11-27.
+  { name: 'variant upcharge, NULL base (absolute variant)', on: ['estimate'], row: { variant_upcharge: 5962.41, quantity: 1 } },
 ];
 
 const SQL = Object.fromEntries(Object.entries(SURFACES).map(([k, v]) => [k, lineTotalSql(v.sql)]));

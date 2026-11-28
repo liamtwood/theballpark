@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, linkedSignal, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, linkedSignal, model, output, signal } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
 import { LucideAngularModule } from 'lucide-angular';
 import { VariantChild, unitLabelFor } from './variants.util';
@@ -47,25 +47,53 @@ export interface AddedAddon {
         <app-whats-included [descriptions]="pickedDescriptions()" />
       }
 
-      @if (added().length) {
-        <!-- EXTRAS ONLY — the parent item is NOT in this list (Liam 2026-11-27, option b):
-             it's configured above (variant + hero price) and added by the footer CTA; the
-             extras ride along. So this list + total cover the add-ons / related items alone. -->
+      @if (added().length || parentLine()) {
+        <!-- The item CART (pV2-ADDONS-02, Liam 2026-11-28): the PARENT item is the first row —
+             its own qty stepper (the package qty) + accent price — then the add-ons, then the
+             bundle Total. Opening an in-project item seeds the add-ons from its current bundle
+             (the initial input). Parent isn't removable (close to not add); add-ons are. -->
         <div class="bp-addon-pick__list">
+          @if (parentLine(); as p) {
+            @if (p.cost > 0) {
+              <!-- Priced parent: name + per-unit rate & unit (self-describing, "£1,800 per week"),
+                   its own qty stepper + line total (Liam 2026-11-28). -->
+              <div class="bp-addon-pick__item">
+                <span class="bp-addon-pick__nameblock">
+                  <span class="bp-addon-pick__name font-semibold">{{ p.name }}</span>
+                  <span class="bp-addon-pick__rate">{{ p.cost | currency: 'GBP' : 'symbol' : '1.0-0' }} {{ unitOf(p) }}</span>
+                </span>
+                <app-qty-input class="bp-addon-pick__qty" [value]="parentQty()" [label]="p.name" (qtyCommit)="parentQty.set($event)" />
+                <span class="bp-addon-pick__qtyunit">{{ qtyUnit(p) }}</span>
+                <span class="bp-addon-pick__price text-accent">{{ p.cost * parentQty() | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
+                <span class="bp-addon-pick__rm-spacer"></span>
+              </div>
+            } @else {
+              <!-- £0 PACKAGE container: no qty / price of its own (the counts live on the add-ons);
+                   just a header over its lines (Liam 2026-11-28). -->
+              <div class="bp-addon-pick__pkghead">{{ p.name }}</div>
+            }
+          }
           @for (x of added(); track $index) {
             <div class="bp-addon-pick__item">
-              <span class="bp-addon-pick__name">{{ x.name }}</span>
+              <span class="bp-addon-pick__nameblock">
+                <span class="bp-addon-pick__name">{{ x.name }}</span>
+                <span class="bp-addon-pick__rate">{{ x.cost | currency: 'GBP' : 'symbol' : '1.0-0' }} {{ unitOf(x) }}</span>
+              </span>
               <app-qty-input class="bp-addon-pick__qty" [value]="x.qty" [label]="x.name" (qtyCommit)="setQty($index, $event)" />
               <span class="bp-addon-pick__qtyunit">{{ qtyUnit(x) }}</span>
               <span class="bp-addon-pick__price">{{ x.cost * x.qty | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
               <button type="button" class="bp-addon-pick__rm" (click)="removeAt($index)" aria-label="Remove"><lucide-icon name="trash-2" [size]="15" /></button>
             </div>
           }
-          <div class="bp-addon-pick__total">
-            <span class="bp-addon-pick__total-label">Total (excluding VAT)</span>
-            <span class="bp-addon-pick__price">{{ total() | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
-            <span class="bp-addon-pick__rm-spacer"></span>
-          </div>
+          <!-- The Total only sums once there's an add-on; a bare parent (no options picked)
+               reads as a single clean row, not "£X … Total £X" (Liam 2026-11-28). -->
+          @if (added().length) {
+            <div class="bp-addon-pick__total">
+              <span class="bp-addon-pick__total-label">Total (excluding VAT)</span>
+              <span class="bp-addon-pick__price">{{ total() | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
+              <span class="bp-addon-pick__rm-spacer"></span>
+            </div>
+          }
         </div>
       }
     </div>
@@ -91,6 +119,12 @@ export interface AddedAddon {
       /* Shared columns across item rows + total so prices line up: name(flex) · qty · qty-unit · price · trash. */
       .bp-addon-pick__item, .bp-addon-pick__total { display: flex; align-items: center; gap: 0.6rem; }
       .bp-addon-pick__name, .bp-addon-pick__total-label { flex: 1 1 auto; min-width: 0; font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* Name + per-unit rate stacked, so each row shows its unit (Liam 2026-11-28). */
+      .bp-addon-pick__nameblock { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.05rem; }
+      .bp-addon-pick__nameblock .bp-addon-pick__name { flex: none; }
+      .bp-addon-pick__rate { font-size: var(--text-xs); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* £0 package container header — a label over its add-on lines, no qty/price columns. */
+      .bp-addon-pick__pkghead { font-size: var(--text-sm); font-weight: 600; color: var(--color-text); padding-bottom: 0.1rem; }
       .bp-addon-pick__total-label { font-weight: 600; }
       .bp-addon-pick__unit { color: var(--color-text-secondary); font-size: var(--text-xs); }
       .bp-addon-pick__qty { flex: none; }
@@ -106,9 +140,22 @@ export interface AddedAddon {
 export class AddonMultipickerComponent {
   readonly addons = input<VariantChild[]>([]);
   readonly label = input<string>('Add-on');
-  /** The staged add-on lines — owned here; resets to [] whenever the item (its `addons`) changes
-   *  so a previous item's picks never leak into the next (pV2-ADDONS-02). */
-  protected readonly added = linkedSignal<AddedAddon[]>(() => { this.addons(); return []; });
+  /** The item's CURRENT bundle (pV2-ADDONS-02 full edit) — seeds the staged list when the
+   *  quick-view is editing an in-project line. Empty = a fresh add (start with no extras). */
+  readonly initial = input<AddedAddon[]>([]);
+  /** The PARENT item, shown as the first (non-removable) cart row so the cart reads the full
+   *  bundle and its Total reconciles to the one quote row (Liam 2026-11-28). cost = per-unit.
+   *  Null = no parent context (plain add-on list). */
+  readonly parentLine = input<{ name: string; cost: number; unit?: string | null; timeUnit?: string | null; serves?: number | null } | null>(null);
+  /** The parent's qty — two-way so the host (quick-view) owns it for the add/update payload.
+   *  Lives in the cart's parent row now (the footer qty stepper moved here). */
+  readonly parentQty = model<number>(1);
+  /** The staged add-on lines — owned here; re-seeds from `initial` whenever the item (its
+   *  `addons`) changes, so a previous item's picks never leak into the next (pV2-ADDONS-02). */
+  protected readonly added = linkedSignal<AddedAddon[]>(() => { this.addons(); return this.initial().map((x) => ({ ...x })); });
+  /** The staged extras, read by the host (quick-view) at add time to build the bundle
+   *  payload (pV2-ADDONS-02). Read-only view onto the internally-owned list. */
+  readonly extras = this.added.asReadonly();
   /** The chosen option's cover — the host swaps the hero image to it (as a variant does). */
   readonly imageChange = output<string | null>();
 
@@ -121,7 +168,13 @@ export class AddonMultipickerComponent {
     return d ? [String(d)] : [];
   });
   protected readonly labelLower = computed(() => this.label().toLowerCase());
-  protected readonly total = computed(() => this.added().reduce((s, x) => s + x.cost * x.qty, 0));
+  /** The bundle Total — the parent (cost × its qty) plus every add-on (cost × qty). Reconciles
+   *  to the single quote row (pV2-ADDONS-02). */
+  protected readonly total = computed(() => {
+    const p = this.parentLine();
+    const parentCost = p ? p.cost * this.parentQty() : 0;
+    return parentCost + this.added().reduce((s, x) => s + x.cost * x.qty, 0);
+  });
 
   protected unitOf(a: { unit?: string | null; timeUnit?: string | null; serves?: number | null; attributes?: { capacity?: number | null } | null }): string {
     return unitLabelFor(a?.unit, a?.timeUnit, a?.serves, a?.attributes?.capacity);

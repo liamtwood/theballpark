@@ -13,7 +13,7 @@ import { CatalogueService } from '../../core/marketplace/catalogue.service';
 import { itemEditLink } from '../../shared/catalogue/item-edit-link';
 import { ItemAttributeCardsComponent } from '../../shared/catalogue/item-attribute-cards.component';
 import { ItemVariantPickerComponent } from '../../shared/catalogue/item-variant-picker.component';
-import { AddonMultipickerComponent } from '../../shared/catalogue/addon-multipicker.component';
+import { AddonMultipickerComponent, AddedAddon } from '../../shared/catalogue/addon-multipicker.component';
 import { CollectionStripComponent, Strip } from '../../shared/catalogue/collection-strip.component';
 import { allVariantImages, variantMatrixFor, childrenOfType, unitLabelFor } from '../../shared/catalogue/variants.util';
 import { SupplierProfilePaneComponent } from './supplier-profile-pane.component';
@@ -25,6 +25,9 @@ export interface QuickAddEvent {
   variant: { values: Record<string, string>; upcharge: number; label: string } | null;
   /** Quantity chosen in the dialog (≥1). */
   quantity: number;
+  /** Chosen add-ons (pV2-ADDONS-02) — each becomes its own `kind='addon'` cart line.
+   *  Empty / omitted when none picked. */
+  extras?: { itemId: string; quantity: number }[];
 }
 
 type Pane = 'item' | 'supplier';
@@ -187,7 +190,7 @@ type Pane = 'item' | 'supplier';
                   @if (hasVariantDims()) {
                     <hr class="bp-qv2__rule" />
                     <app-item-variant-picker [attributes]="it.attributes ?? null" [variants]="variantChildren()" [basePrice]="it.basePrice"
-                                             [showPrice]="false"
+                                             [showPrice]="false" [initialSelection]="preselectVariant()"
                                              (selectionChange)="chosenCombo.set($event)" (imageChange)="onVariantImage($event)" />
                   }
 
@@ -199,6 +202,8 @@ type Pane = 'item' | 'supplier';
                   @if (addonChildren().length) {
                     <hr class="bp-qv2__rule" />
                     <app-addon-multipicker [addons]="addonChildren()" [label]="addonLabel()"
+                                           [initial]="initialExtras()"
+                                           [parentLine]="parentCartLine()" [parentQty]="qty()" (parentQtyChange)="qty.set($event)"
                                            (imageChange)="onVariantImage($event)" />
                   }
 
@@ -282,10 +287,9 @@ type Pane = 'item' | 'supplier';
               <lucide-icon name="octagon-x" [size]="15" /> Reject
             </button>
           }
-          @if (showAdd()) {
-            <!-- Qty + Add pinned to the footer so the primary action stays visible while the
-                 detail column scrolls (Liam 2026-11-12). The parent's qty always lives here now —
-                 the cart list above holds only the extras (option b, Liam 2026-11-27). -->
+          @if (showAdd() && !addonChildren().length) {
+            <!-- Footer Qty only for items with NO add-on cart; when there ARE add-ons the parent's
+                 qty stepper lives in the cart's parent row instead (pV2-ADDONS-02, Liam 2026-11-28). -->
             <div class="flex items-center gap-1.5">
               <span class="bp-field-label">Qty</span>
               <button type="button" class="bp-qty-step" aria-label="Decrease quantity" (click)="stepQty(-1)"><lucide-icon name="minus" [size]="13" /></button>
@@ -295,13 +299,18 @@ type Pane = 'item' | 'supplier';
             </div>
           }
           <button type="button" class="bp-btn--secondary" (click)="close.emit()">Close</button>
+          @if (editLineId() && addonChildren().length) {
+            <!-- pV2-ADDONS-02 full edit — reconcile the in-project bundle to the picker's
+                 current set (add / remove / qty). Shown only when editing a project line. -->
+            <button type="button" class="bp-btn--primary" (click)="emitUpdate()">Update ballpark</button>
+          }
           @if (showAdd()) {
             @if (needsSelection()) {
               <!-- Variants: force a choice first (Liam) — no blind add-to-cart. -->
               <button type="button" class="bp-btn--primary" disabled>Select options</button>
             } @else {
               <button type="button" class="bp-btn--primary" (click)="emitAdd(it)">
-                Add to ballpark@if (ctaTotal() !== null) { &nbsp;·&nbsp;{{ ctaTotal() | currency: 'GBP' : 'symbol' : '1.0-0' }} }
+                Add to ballpark@if (ctaDisplayTotal() !== null) { &nbsp;·&nbsp;{{ ctaDisplayTotal() | currency: 'GBP' : 'symbol' : '1.0-0' }} }
               </button>
             }
           }
@@ -467,8 +476,23 @@ export class QuickViewDialogComponent {
   /** Show the "Add to ballpark" action (off when the item is already in a
    *  project's estimate — a read-only quick view). */
   readonly showAdd = input<boolean>(true);
+  /** Pre-select a variant in the picker (a project line's chosen variant shown read-only) —
+   *  keyed by dimension name, matching the item's variant matrix (Liam 2026-11-28). */
+  readonly preselectVariant = input<Record<string, string> | null>(null);
+  /** pV2-ADDONS-02 full edit — the parent project line's row id when this quick-view is
+   *  editing an in-project bundle. Non-null → the add-on picker is seeded from the current
+   *  bundle and an "Update ballpark" action reconciles it (via the `update` output). */
+  readonly editLineId = input<string | null>(null);
+  /** The line's CURRENT add-on bundle, seeding the picker when editing (pV2-ADDONS-02). */
+  readonly initialExtras = input<AddedAddon[]>([]);
+  /** The parent line's CURRENT qty when editing a project item — seeds the cart's parent-row
+   *  stepper so Update doesn't reset it. Null / add flow = start at 1 (pV2-ADDONS-02). */
+  readonly initialQty = input<number | null>(null);
   readonly close = output<void>();
   readonly add = output<QuickAddEvent>();
+  /** pV2-ADDONS-02 — the edited bundle: the parent's new qty + the complete desired add-on set,
+   *  applied by the host via setLineExtras. Emitted from the "Update ballpark" action. */
+  readonly update = output<{ lineId: string; quantity: number; extras: { itemId: string; quantity: number }[] }>();
 
   // ── In-dialog navigation (pV2-ADDONS-02) ──────────────────────────────────
   // `item` is the ENTRY item (host-owned). Following a collection/related LINK pushes the
@@ -494,17 +518,38 @@ export class QuickViewDialogComponent {
     } catch { /* member not reachable in this scope — stay on the current item */ }
   }
 
+  /** The add-on picker instance (present only while the add-on group is rendered) —
+   *  read at add time for the chosen extras (pV2-ADDONS-02). */
+  protected readonly addonPicker = viewChild(AddonMultipickerComponent);
+
   /** Assemble the add payload — the item id + the chosen variant (values, per-unit
-   *  upcharge relative to base, and a display label), or null variant when none. */
+   *  upcharge relative to base, and a display label), or null variant when none — plus
+   *  the staged add-on extras, each riding along as its own `kind='addon'` cart line. */
   protected emitAdd(it: CatalogueItem): void {
     const c = this.chosenCombo();
     const base = it.basePrice ?? 0;
     const variant = c
       ? { values: c.values, upcharge: Math.round((c.price - base) * 100) / 100, label: Object.values(c.values).join(' · ') }
       : null;
-    // Extras (add-ons + related) aren't sent to the project cart yet (preview-only) — the
-    // bundle wiring that sends parent + extras is the next slice. The parent qty is the footer Qty.
-    this.add.emit({ id: it.id, variant, quantity: this.qty() });
+    // Extras ride along (pV2-ADDONS-02) — only those with a catalogue id are sellable lines.
+    this.add.emit({ id: it.id, variant, quantity: this.qty(), extras: this.pickedExtras() });
+  }
+
+  /** The picker's staged extras as the add/update payload shape — only those with a
+   *  catalogue id are sellable lines (pV2-ADDONS-02). */
+  private pickedExtras(): { itemId: string; quantity: number }[] {
+    return (this.addonPicker()?.extras() ?? [])
+      .filter((x) => !!x.id)
+      .map((x) => ({ itemId: x.id as string, quantity: x.qty }));
+  }
+
+  /** "Update ballpark" (full edit) — reconcile the in-project bundle to the picker's
+   *  current set, then close. The host applies it via setLineExtras (pV2-ADDONS-02). */
+  protected emitUpdate(): void {
+    const lineId = this.editLineId();
+    if (!lineId) return;
+    this.update.emit({ lineId, quantity: this.qty(), extras: this.pickedExtras() });
+    this.close.emit();
   }
 
   private readonly auth = inject(AuthService);
@@ -567,6 +612,23 @@ export class QuickViewDialogComponent {
     const it = this.displayItem();
     const unit = this.chosenCombo()?.price ?? it?.basePrice ?? null;
     return unit == null ? null : unit * this.qty();
+  });
+  /** The resolved parent unit price (chosen variant, else base). */
+  protected readonly parentUnit = computed<number>(() => this.chosenCombo()?.price ?? this.displayItem()?.basePrice ?? 0);
+  /** The parent row shown in the add-on cart (first row) — name + unit price; the cart's own
+   *  qty stepper drives `qty` (pV2-ADDONS-02). Null when the item has no add-on options. */
+  protected readonly parentCartLine = computed<{ name: string; cost: number; unit: string | null; timeUnit: string | null; serves: number | null } | null>(() => {
+    const it = this.displayItem();
+    if (!it || !this.addonChildren().length) return null;
+    return { name: it.name, cost: this.parentUnit(), unit: it.unit ?? null, timeUnit: it.timeUnit ?? null, serves: it.serves ?? null };
+  });
+  /** The CTA figure — the BUNDLE total (parent + add-ons) for an add-on item, else the plain
+   *  parent total. So "Add to ballpark · £2,290" matches the cart (pV2-ADDONS-02). */
+  protected readonly ctaDisplayTotal = computed<number | null>(() => {
+    const base = this.ctaTotal();
+    if (!this.addonChildren().length) return base;
+    const extras = (this.addonPicker()?.extras() ?? []).reduce((s, x) => s + x.cost * x.qty, 0);
+    return (base ?? 0) + extras;
   });
   /** The add-on group's label from the item's addons_meta (falls back to "Add-on"). */
   protected readonly addonLabel = computed<string>(() => {
@@ -707,10 +769,12 @@ export class QuickViewDialogComponent {
     // state, so a picked variant never leaks across items (Liam 2026-11-27). Tracks displayItem
     // so following a collection/related link resets too, not just a new entry item.
     effect(() => {
-      this.displayItem();
+      const atEntry = this.displayItem() === this.item();
       this.pane.set('item');
       this.heroIdx.set(0);
-      this.qty.set(1);
+      // Seed the parent qty from the line only on the ENTRY item (the one being edited);
+      // navigating to a related/collection item is a fresh add → qty 1 (pV2-ADDONS-02).
+      this.qty.set(atEntry ? (this.initialQty() ?? 1) : 1);
       this.chosenCombo.set(null);
     });
 

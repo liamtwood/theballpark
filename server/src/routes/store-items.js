@@ -117,6 +117,8 @@ const ChildRowSchema = z.object({
   name: z.string().trim().min(1),
   description: z.string().nullish(),
   cost: z.coerce.number().nonnegative().nullish(),
+  qty: z.coerce.number().nonnegative().nullish(),
+  lock: z.coerce.boolean().nullish(),
   unit: z.string().nullish(),
   serves: z.coerce.number().nonnegative().nullish(),
   capacity: z.coerce.number().nonnegative().nullish(),
