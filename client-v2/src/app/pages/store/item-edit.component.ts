@@ -24,6 +24,7 @@ import { EditFieldComponent, EditFieldOption } from '../../shared/edit-field/edi
 import { MdHelpComponent } from '../../shared/md-help.component';
 import { ImageGalleryComponent } from '../../shared/image-gallery/image-gallery.component';
 import { ItemChildrenEditorComponent, ChildRow } from './item-children-editor.component';
+import { DescribeGroupsComponent, GROUP_DEF, GroupMap } from './describe-groups.component';
 import { ImagePickerComponent } from '../../shared/image-picker/image-picker.component';
 import { DrawerComponent } from '../../shared/drawer/drawer.component';
 import { ItemEditActionsComponent } from './item-edit-actions.component';
@@ -86,7 +87,7 @@ const WHATS_HOT = "What's Hot";
     FormsModule, LucideAngularModule, ToastModule, ModalComponent, PageHeroComponent, EditFieldComponent,
     ImageGalleryComponent, ImagePickerComponent, DrawerComponent,
     ItemEditActionsComponent, ItemAttributeCardsComponent, SaveStatePillComponent, CollectionsPickerComponent,
-    ItemVariantsEditorComponent, ItemVariantPickerComponent, ItemChildrenEditorComponent, CustomizeDialogComponent, DecimalPipe, MdHelpComponent,
+    ItemVariantsEditorComponent, ItemVariantPickerComponent, ItemChildrenEditorComponent, DescribeGroupsComponent, CustomizeDialogComponent, DecimalPipe, MdHelpComponent,
   ],
   providers: [MessageService],
   template: `
@@ -236,30 +237,7 @@ const WHATS_HOT = "What's Hot";
                 <app-edit-field label="Lead Time (days)" type="number" density="page" [editing]="editing()" [value]="form().lead_time_days" (valueChange)="patch({ lead_time_days: $event })" />
               </div>
               @if (editing()) {
-                <datalist id="measure-suggestions">
-                  @for (s of measureSuggestions; track s) { <option [value]="s"></option> }
-                </datalist>
-                <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  @for (grp of GROUP_DEF; track grp.key) {
-                    <div class="bp-qv-spec relative">
-                      <span class="bp-qv-spec__label"><lucide-icon [name]="grp.icon" [size]="13" /> {{ grp.title }}</span>
-                      <button type="button" class="absolute right-3 top-3 text-secondary hover:text-text" (click)="addRow(grp.key)" aria-label="Add row">
-                        <lucide-icon name="plus" [size]="17" />
-                      </button>
-                      @for (r of groupRows()[grp.key]; track $index) {
-                        <div class="mt-1.5 flex items-center gap-2">
-                          <input class="bp-input-field flex-1" [attr.list]="grp.key === 'measurements' ? 'measure-suggestions' : null" placeholder="Label"
-                                 [value]="r.label" (input)="patchRow(grp.key, $index, 'label', $any($event.target).value)" />
-                          <input class="bp-input-field flex-1" placeholder="Value" style="background: var(--color-surface);"
-                                 [value]="r.value" (input)="patchRow(grp.key, $index, 'value', $any($event.target).value)" />
-                          <button type="button" class="shrink-0 text-muted hover:text-text" (click)="removeRow(grp.key, $index)" aria-label="Remove row">
-                            <lucide-icon name="trash-2" [size]="15" />
-                          </button>
-                        </div>
-                      }
-                    </div>
-                  }
-                </div>
+                <div class="mt-4"><app-describe-groups [groups]="groupRows()" (groupsChange)="onGroupsChange($event)" /></div>
               } @else {
                 <div class="mt-4"><app-item-attribute-cards [attributes]="rawAttributes()" /></div>
               }
@@ -303,6 +281,7 @@ const WHATS_HOT = "What's Hot";
                   (remove)="removeAddon($event)"
                   (patchRow)="patchAddon(selectedAddon(), $event.key, $event.value)"
                   (patchAt)="patchAddon($event.index, $event.key, $event.value)"
+                  (patchGroups)="patchAddonGroups($event)"
                   (reorder)="onChildReorder(addons, selectedAddon, $event)"
                   [imagesTpl]="addonImagesTpl" />
                 <ng-template #addonImagesTpl>
@@ -524,6 +503,7 @@ const WHATS_HOT = "What's Hot";
                   (remove)="removePackage($event)"
                   (patchRow)="patchPackage(selectedPackage(), $event.key, $event.value)"
                   (patchAt)="patchPackage($event.index, $event.key, $event.value)"
+                  (patchGroups)="patchPackageGroups($event)"
                   (reorder)="onChildReorder(packages, selectedPackage, $event)"
                   [imagesTpl]="packageImagesTpl" />
                 <ng-template #packageImagesTpl>
@@ -935,13 +915,9 @@ export class ItemEditComponent {
   // pV2-STORE-ATTRIBUTE-GROUPS-01 — the 5 canonical descriptive groups (fixed
   // order + keys), each editable as [{label,value}] rows. `rawAttributes` keeps
   // the keys we don't manage (options, _source, price_tiers) across save.
-  readonly GROUP_DEF: { key: string; title: string; icon: string }[] = [
-    { key: 'measurements', title: 'Measurements', icon: 'ruler' },
-    { key: 'materials', title: 'Materials', icon: 'package' },
-    { key: 'style', title: 'Style', icon: 'palette' },
-    { key: 'features', title: 'Features', icon: 'sparkles' },
-    { key: 'specifications', title: 'Specifications', icon: 'info' },
-  ];
+  // The five describe-groups now live in the shared describe-groups component (re-exported here
+  // for the save/hydrate helpers that iterate them).
+  readonly GROUP_DEF = GROUP_DEF;
   protected readonly groupRows = signal<Record<string, { label: string; value: string }[]>>({
     specifications: [], features: [], style: [], measurements: [], materials: [],
   });
@@ -1003,7 +979,7 @@ export class ItemEditComponent {
     }
     this.packagesMeta.set({ ...seed.meta, soldAs: code });
     if (willReplaceRows) {
-      this.packages.set(seed.rows.map((r) => ({ name: r.name, description: '', cost: '', qty: '1', lock: false, unit: seed.rowUnit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: r.color ?? '' })));
+      this.packages.set(seed.rows.map((r) => ({ name: r.name, description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit: seed.rowUnit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: r.color ?? '' })));
       this.selectedPackage.set(0);
     }
     this.scheduleSave();
@@ -1011,7 +987,6 @@ export class ItemEditComponent {
   protected readonly presentationOptions: EditFieldOption[] = [{ label: 'Buttons', value: 'buttons' }, { label: 'Picklist', value: 'picklist' }];
   protected readonly selectOptions: EditFieldOption[] = [{ label: 'Pick one', value: 'one' }, { label: 'Multipick (coming soon)', value: 'multi' }];
   protected readonly rawAttributes = signal<Record<string, unknown>>({});
-  protected readonly measureSuggestions = ['Height', 'Width', 'Depth', 'Weight', 'Seat Height', 'Volume', 'Material'];
 
   // pV2-STORE-VARIANTS-EDIT-01 — the variant matrix (attributes.variants), edited in
   // its own dialog (consistent with Options/Volume). `variantsState` is committed;
@@ -1062,23 +1037,9 @@ export class ItemEditComponent {
   }
 
   // ── Group row editing (generic across the 5 groups) ──────────────────────
-  protected addRow(key: string): void {
-    this.groupRows.update((g) => {
-      const rows = g[key] ?? [];
-      // Measurements' first Add seeds the 4 common labels (fill-in-the-blanks).
-      const next = key === 'measurements' && rows.length === 0
-        ? ['Height', 'Width', 'Depth', 'Weight'].map((label) => ({ label, value: '' }))
-        : [...rows, { label: '', value: '' }];
-      return { ...g, [key]: next };
-    });
-    this.scheduleSave();
-  }
-  protected removeRow(key: string, i: number): void {
-    this.groupRows.update((g) => ({ ...g, [key]: (g[key] ?? []).filter((_, x) => x !== i) }));
-    this.scheduleSave();
-  }
-  protected patchRow(key: string, i: number, field: 'label' | 'value', val: string): void {
-    this.groupRows.update((g) => ({ ...g, [key]: (g[key] ?? []).map((r, x) => (x === i ? { ...r, [field]: val } : r)) }));
+  /** The shared describe-groups editor emits the full map; store it + autosave. */
+  protected onGroupsChange(groups: GroupMap): void {
+    this.groupRows.set(groups);
     this.scheduleSave();
   }
 
@@ -1362,6 +1323,8 @@ export class ItemEditComponent {
           cost: p['cost'] == null ? '' : String(p['cost']),
           qty: p['qty'] == null ? '1' : String(p['qty']),
           lock: p['lock'] === true,
+          leadTime: '',
+          groups: {},
           unit: typeof p['unit'] === 'string' ? p['unit'] : '',
           serves: p['serves'] == null ? '' : String(p['serves']),
           capacity: p['capacity'] == null ? '' : String(p['capacity']),
@@ -1441,7 +1404,7 @@ export class ItemEditComponent {
   // ── Packages (child "variant" items) — chips + per-row form (pV2-STORE-PACKAGES-01) ──
   protected addPackage(): void {
     const unit = this.soldAs() === 'spaces' ? 'capacity' : ''; // spaces default to a capacity
-    this.packages.update((p) => [...p, { name: '', description: '', cost: '', qty: '1', lock: false, unit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
+    this.packages.update((p) => [...p, { name: '', description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
     this.selectedPackage.set(this.packages().length - 1); // edit the new one
     this.scheduleSave();
   }
@@ -1457,7 +1420,7 @@ export class ItemEditComponent {
 
   // ── Add-ons (child items, type='addon') — same editor, own list (pV2-ADDONS-01) ──
   protected addAddon(): void {
-    this.addons.update((a) => [...a, { name: '', description: '', cost: '', qty: '1', lock: false, unit: '', serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
+    this.addons.update((a) => [...a, { name: '', description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit: '', serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
     this.selectedAddon.set(this.addons().length - 1);
     this.scheduleSave();
   }
@@ -1468,6 +1431,17 @@ export class ItemEditComponent {
   }
   protected patchAddon(i: number, key: keyof PackageRow, val: string): void {
     this.addons.update((a) => a.map((r, x) => (x === i ? { ...r, [key]: key === 'lock' ? val === 'true' : val } : r)));
+    this.scheduleSave();
+  }
+  /** The selected child's describe-groups changed (per-part Details) — store the map + autosave. */
+  protected patchAddonGroups(groups: GroupMap): void {
+    const i = this.selectedAddon();
+    this.addons.update((a) => a.map((r, x) => (x === i ? { ...r, groups } : r)));
+    this.scheduleSave();
+  }
+  protected patchPackageGroups(groups: GroupMap): void {
+    const i = this.selectedPackage();
+    this.packages.update((p) => p.map((r, x) => (x === i ? { ...r, groups } : r)));
     this.scheduleSave();
   }
 
@@ -1783,6 +1757,8 @@ export class ItemEditComponent {
         cost: p.cost === '' ? null : Number(p.cost),
         qty: p.qty === '' ? null : Number(p.qty),
         lock: !!p.lock,
+        leadTime: p.leadTime === '' ? null : Number(p.leadTime),
+        groups: this.childFilledGroups(p.groups),
         unit: p.unit || null,
         serves: p.serves === '' ? null : Number(p.serves),
         capacity: p.capacity === '' ? null : Number(p.capacity),
@@ -1794,6 +1770,26 @@ export class ItemEditComponent {
   }
 
   /** A loaded CHILD row (variant or add-on) → the editable table row (carries its id). */
+  /** Read a child's describe-groups out of its attributes (the 5 keys → label/value arrays). */
+  private childGroups(attrs: VariantRow['attributes']): GroupMap {
+    const src = (attrs as Record<string, unknown> | null) ?? {};
+    const out: GroupMap = {};
+    for (const { key } of GROUP_DEF) {
+      const v = src[key];
+      out[key] = Array.isArray(v) ? (v as { label?: string; value?: string }[]).map((r) => ({ label: r?.label ?? '', value: r?.value ?? '' })) : [];
+    }
+    return out;
+  }
+  /** The child's groups as FILLED arrays (drop blank rows) — written to its attributes on save. */
+  private childFilledGroups(groups: GroupMap): Record<string, { label: string; value: string }[]> {
+    const out: Record<string, { label: string; value: string }[]> = {};
+    for (const { key } of GROUP_DEF) {
+      const rows = (groups[key] ?? []).filter((r) => r.label.trim() !== '' || r.value.trim() !== '');
+      if (rows.length) out[key] = rows;
+    }
+    return out;
+  }
+
   private childToPackageRow(v: VariantRow): PackageRow {
     return {
       id: v.id,
@@ -1803,6 +1799,8 @@ export class ItemEditComponent {
       cost: v.base_price == null ? '' : String(v.base_price),
       qty: v.attributes?.qty == null ? '1' : String(v.attributes.qty),
       lock: v.attributes?.lock === true,
+      leadTime: v.lead_time_days == null ? '' : String(v.lead_time_days),
+      groups: this.childGroups(v.attributes),
       unit: v.unit ?? '',
       serves: v.serves == null ? '' : String(v.serves),
       capacity: v.attributes?.capacity == null ? '' : String(v.attributes.capacity),

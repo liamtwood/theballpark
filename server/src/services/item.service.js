@@ -493,7 +493,7 @@ async function listChildren(orgId, itemId, type = 'variant') {
   );
   if (!own.rows.length) return null;
   const r = await pool.query(
-    `SELECT id, bpin, name, description, base_price, unit, serves, time_unit, attributes, images
+    `SELECT id, bpin, name, description, base_price, unit, serves, time_unit, lead_time_days, attributes, images
        FROM items WHERE parent_item_id = $1 AND type = $2 AND deleted_at IS NULL
       ORDER BY sort_order NULLS LAST, created_at`,
     [own.rows[0].id, type]
@@ -535,6 +535,10 @@ async function saveChildren(orgId, itemId, children, type = 'variant') {
       const cost = v.cost == null || v.cost === '' ? null : Number(v.cost);
       const serves = v.serves == null || v.serves === '' ? null : Number(v.serves);
       const timeUnit = v.timeUnit ? String(v.timeUnit) : null; // the 'week'/'day'/… granularity when unit='time'
+      const lead = v.leadTime == null || v.leadTime === '' ? null : Number(v.leadTime);
+      // pV2-ADDONS-02 Details — per-part describe-groups (measurements/materials/style/features/
+      // specifications), filtered client-side, merged into the child's attributes.
+      const groups = (v.groups && typeof v.groups === 'object' && !Array.isArray(v.groups)) ? v.groups : {};
       const attrs = JSON.stringify({
         ...(v.capacity != null && v.capacity !== '' ? { capacity: Number(v.capacity) } : {}),
         ...(v.size ? { size: String(v.size) } : {}),
@@ -542,26 +546,27 @@ async function saveChildren(orgId, itemId, children, type = 'variant') {
         // pV2-ADDONS-02 — a bundle part's default qty + per-part lock (buyer can't change qty).
         ...(v.qty != null && v.qty !== '' ? { qty: Number(v.qty) } : {}),
         ...(v.lock ? { lock: true } : {}),
+        ...groups,
       });
       const imgs = JSON.stringify(Array.isArray(v.images) ? v.images : []);
       if (v.id && keep.has(v.id)) {
         // category_id only set when the parent has one (never NULL over an existing value).
         await client.query(
           `UPDATE items SET name=$2, description=$3, base_price=$4, unit=$5, serves=$6, attributes=$7::jsonb, images=$8::jsonb,
-                  category_id=COALESCE($10, category_id), sort_order=$11, time_unit=$13, updated_at=NOW()
+                  category_id=COALESCE($10, category_id), sort_order=$11, time_unit=$13, lead_time_days=$14, updated_at=NOW()
             WHERE id=$1 AND parent_item_id=$9 AND type=$12`,
-          [v.id, nm, v.description || null, cost, v.unit || null, serves, attrs, imgs, realId, parentCat, pos, type, timeUnit]
+          [v.id, nm, v.description || null, cost, v.unit || null, serves, attrs, imgs, realId, parentCat, pos, type, timeUnit, lead]
         );
       } else {
         await client.query(
-          `INSERT INTO items (org_id, parent_item_id, category_id, name, description, base_price, unit, serves, attributes, images, sort_order, type, time_unit, status, approval_status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15)`,
-          [orgId, realId, parentCat, nm, v.description || null, cost, v.unit || null, serves, attrs, imgs, pos, type, timeUnit, parentStatus, parentApproval]
+          `INSERT INTO items (org_id, parent_item_id, category_id, name, description, base_price, unit, serves, attributes, images, sort_order, type, time_unit, lead_time_days, status, approval_status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16)`,
+          [orgId, realId, parentCat, nm, v.description || null, cost, v.unit || null, serves, attrs, imgs, pos, type, timeUnit, lead, parentStatus, parentApproval]
         );
       }
     }
     const rows = await client.query(
-      `SELECT id, bpin, name, description, base_price, unit, serves, time_unit, attributes, images
+      `SELECT id, bpin, name, description, base_price, unit, serves, time_unit, lead_time_days, attributes, images
          FROM items WHERE parent_item_id=$1 AND type=$2 AND deleted_at IS NULL
         ORDER BY sort_order NULLS LAST, created_at`, [realId, type]
     );

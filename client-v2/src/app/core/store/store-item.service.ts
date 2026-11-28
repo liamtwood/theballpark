@@ -17,7 +17,11 @@ export interface VariantRow {
   unit: string | null;
   serves: number | null;
   time_unit?: string | null;
-  attributes: { color?: string | null; capacity?: number | null; size?: string | null; qty?: number | string | null; lock?: boolean | null } | null;
+  lead_time_days?: number | string | null; // per-part lead time (pV2-ADDONS-02 Details)
+  attributes:
+    | ({ color?: string | null; capacity?: number | null; size?: string | null; qty?: number | string | null; lock?: boolean | null }
+        & Partial<Record<'measurements' | 'materials' | 'style' | 'features' | 'specifications', { label: string; value: string }[]>>)
+    | null;
   images: GalleryImage[] | null;
 }
 export interface VariantInput {
@@ -27,6 +31,8 @@ export interface VariantInput {
   cost?: number | null;
   qty?: number | string | null;
   lock?: boolean;
+  leadTime?: number | string | null;
+  groups?: Record<string, { label: string; value: string }[]>;
   unit?: string | null;
   serves?: number | null;
   capacity?: number | null;

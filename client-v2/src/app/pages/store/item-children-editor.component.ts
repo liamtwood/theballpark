@@ -5,6 +5,7 @@ import { LucideAngularModule } from 'lucide-angular';
 import { EditFieldComponent, EditFieldOption } from '../../shared/edit-field/edit-field.component';
 import { MdHelpComponent } from '../../shared/md-help.component';
 import { DrawerComponent } from '../../shared/drawer/drawer.component';
+import { DescribeGroupsComponent, GroupMap } from './describe-groups.component';
 import { GalleryImage } from '../../core/media/media.types';
 
 /** One authored child-item row (a variant/package OR an add-on). The two are the same
@@ -19,6 +20,8 @@ export interface ChildRow {
   cost: string;
   qty: string;        // default quantity of this part in a bundle (pV2-ADDONS-02)
   lock: boolean;      // locked = the buyer can't change this part's qty (pV2-ADDONS-02)
+  leadTime: string;   // lead time (days) for this part
+  groups: GroupMap;   // the 5 describe-groups (measurements/materials/style/features/specifications)
   unit: string;
   serves: string;
   capacity: string;   // max capacity (guests) when unit = capacity
@@ -36,7 +39,7 @@ export interface ChildRow {
 @Component({
   selector: 'app-item-children-editor',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, LucideAngularModule, EditFieldComponent, MdHelpComponent, DrawerComponent, NgTemplateOutlet],
+  imports: [FormsModule, LucideAngularModule, EditFieldComponent, MdHelpComponent, DrawerComponent, DescribeGroupsComponent, NgTemplateOutlet],
   template: `
     <!-- Two presentations of the SAME rows (Liam 2026-11-28): "buttons" = chips with the form
          stacked below; "picklist" = a scannable GRID with the form as a docked sidebar that
@@ -220,6 +223,16 @@ export interface ChildRow {
           <textarea class="bp-store-textarea mt-1" rows="4" [ngModel]="r.description" (ngModelChange)="patch('description', $event)" placeholder="What's included…"></textarea>
         </div>
 
+        <!-- Per-part Details (Liam 2026-11-28) — BPIN + Lead Time + the shared describe-groups,
+             so a bundle part can be described like a full item. -->
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          @if (r.bpin) {
+            <app-edit-field label="Ballpark ID (BPIN)" density="page" [editing]="true" [readonlyAlways]="true" [mono]="true" [value]="r.bpin" />
+          }
+          <app-edit-field label="Lead Time (days)" type="number" density="page" [editing]="true" [value]="r.leadTime" (valueChange)="patch('leadTime', $event)" />
+        </div>
+        <app-describe-groups [groups]="r.groups" (groupsChange)="patchGroups.emit($event)" />
+
         @if (!isGrid()) {
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
           @if (showCost()) {
@@ -305,10 +318,10 @@ export interface ChildRow {
       .bp-children-grid__lock.is-on { color: var(--theme-accent); background: var(--color-accent-soft, color-mix(in srgb, var(--theme-accent) 12%, transparent)); }
       .bp-children-grid__editbtn {
         display: inline-flex; align-items: center; justify-content: center; justify-self: center;
-        width: 1.9rem; height: 1.9rem; border-radius: 0.4rem; border: 1px solid var(--color-border-hairline);
+        width: 1.9rem; height: 1.9rem; border-radius: 0.4rem; border: none;
         color: var(--color-text-secondary); background: transparent; cursor: pointer;
       }
-      .bp-children-grid__editbtn:hover { border-color: var(--theme-accent); color: var(--theme-accent); }
+      .bp-children-grid__editbtn:hover { color: var(--theme-accent); }
       .bp-children-grid__add {
         display: flex; align-items: center; gap: 0.4rem; width: 100%; padding: 0.55rem 0.85rem;
         font-size: var(--text-sm); font-weight: 500; color: var(--theme-accent); background: none; cursor: pointer;
@@ -345,6 +358,8 @@ export class ItemChildrenEditorComponent {
   readonly patchRow = output<{ key: keyof ChildRow; value: string }>();
   /** Edit a field of a SPECIFIC row (inline grid editing) — the host applies it at `index`. */
   readonly patchAt = output<{ index: number; key: keyof ChildRow; value: string }>();
+  /** The selected row's describe-groups changed — the host stores the map at `selectedIndex`. */
+  readonly patchGroups = output<GroupMap>();
   /** Drag-to-reorder: move row `from` to index `to` (host does the array move + save). */
   readonly reorder = output<{ from: number; to: number }>();
 
