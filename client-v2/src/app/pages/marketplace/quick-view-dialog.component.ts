@@ -28,6 +28,11 @@ export interface QuickAddEvent {
   /** Chosen add-ons (pV2-ADDONS-02) — each becomes its own `kind='addon'` cart line.
    *  Empty / omitted when none picked. */
   extras?: { itemId: string; quantity: number }[];
+  /** Opt-in to the item's optional install service (Liam 2026-11-30) — the "Optional
+   *  services" checkbox. Install is opt-in (line default off), so this pre-sets the line's
+   *  `installed` on add. NOTE: honoured once the configure→add path threads it (today the
+   *  add path drops quick-view config — same deferral as variant/extras). */
+  installed?: boolean;
 }
 
 type Pane = 'item' | 'supplier';
@@ -201,10 +206,22 @@ type Pane = 'item' | 'supplier';
                        extras list + total. Self-contained; the parent is added by the footer CTA. -->
                   @if (addonChildren().length) {
                     <hr class="bp-qv2__rule" />
-                    <app-addon-multipicker [addons]="addonChildren()" [label]="addonLabel()"
-                                           [initial]="initialExtras()"
-                                           [parentLine]="parentCartLine()" [parentQty]="qty()" (parentQtyChange)="qty.set($event)"
-                                           (imageChange)="onVariantImage($event)" />
+                    <!-- Variant + add-ons (Liam 2026-11-30): the add-ons attach to — and price
+                         off — the chosen config, so they stay LOCKED until a configuration is
+                         picked. No blind add-on onto an unresolved base. Add-on-only items
+                         (no variant dims) show the picker straight away (needsSelection false). -->
+                    @if (needsSelection()) {
+                      <p class="bp-body-small flex items-center gap-1.5 text-secondary">
+                        <lucide-icon name="lock" [size]="14" class="shrink-0 text-muted" />
+                        Choose a configuration above to add extras.
+                      </p>
+                    } @else {
+                      <app-addon-multipicker [addons]="addonChildren()" [label]="addonLabel()"
+                                             [initial]="initialExtras()" [autoInclude]="isBundle()"
+                                             [parentLine]="parentCartLine()" [parentQty]="qty()" (parentQtyChange)="qty.set($event)"
+                                             [installCost]="it.installCost ?? null" [installUnit]="it.installUnit ?? null" [installOn]="installOptIn()"
+                                             (imageChange)="onVariantImage($event)" />
+                    }
                   }
 
                   @if (tiers().length) {
@@ -219,11 +236,19 @@ type Pane = 'item' | 'supplier';
                       </dl>
                     </div>
                   }
+                  <!-- Optional services (Liam 2026-11-30): the install service is an OPT-IN extra
+                       (real case: "standard service includes install & de-rig, but for an
+                       additional charge we'll work with the designer for 2 days…"). A checkbox
+                       opts in; it rides the add payload (installOptIn). -->
                   @if (it.installDescription) {
                     <hr class="bp-qv2__rule" />
                     <div>
-                      <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Included services</span>
-                      <div class="bp-md bp-body-small mt-2 text-secondary" [innerHTML]="it.installDescription | md"></div>
+                      <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services</span>
+                      <label class="mt-2 flex cursor-pointer items-start gap-2.5">
+                        <input type="checkbox" class="bp-check mt-0.5 shrink-0" [checked]="installOptIn()"
+                               (change)="installOptIn.set(!installOptIn())" aria-label="Add the optional service" />
+                        <span class="bp-md bp-body-small text-secondary" [innerHTML]="it.installDescription | md"></span>
+                      </label>
                     </div>
                   }
                   <app-item-attribute-cards [attributes]="it.attributes ?? null" />
@@ -399,17 +424,16 @@ type Pane = 'item' | 'supplier';
       }
       .bp-qv-back:hover { text-decoration: underline; }
       /* Hero photo + thumbnails — standard card radius (Liam: "our standard round").
-         height:auto lets the image keep its OWN aspect ratio (a wide shot renders
-         short, a tall one tall) so varied image sizes sit naturally with no forced
-         letterbox; max-height caps it (a touch smaller) and contain handles the
-         rare over-tall image within that cap. */
-      .bp-qv2__hero-wrap { position: relative; }
+         A FIXED 4:3 frame + object-fit:cover so every image fills the SAME box (Liam
+         2026-11-28 — a bundle mixes a wide lifestyle render with square product shots,
+         and varied-ratio images read as "different sizes"). cover crops the white margins
+         on product shots (subject fills) and the edges of a wide render; no letterbox. */
+      .bp-qv2__hero-wrap { position: relative; width: 100%; aspect-ratio: 4 / 3; }
       .bp-qv2__hero {
         display: block;
         width: 100%;
-        height: auto;
-        max-height: 340px;
-        object-fit: contain;
+        height: 100%;
+        object-fit: cover;
         border-radius: var(--radius-card);
       }
       /* Prev / next arrows over the main image. */
@@ -529,10 +553,10 @@ export class QuickViewDialogComponent {
     const c = this.chosenCombo();
     const base = it.basePrice ?? 0;
     const variant = c
-      ? { values: c.values, upcharge: Math.round((c.price - base) * 100) / 100, label: Object.values(c.values).join(' · ') }
+      ? { values: c.values, upcharge: Math.round((c.price - base) * 100) / 100, label: this.chosenLabel() }
       : null;
     // Extras ride along (pV2-ADDONS-02) — only those with a catalogue id are sellable lines.
-    this.add.emit({ id: it.id, variant, quantity: this.qty(), extras: this.pickedExtras() });
+    this.add.emit({ id: it.id, variant, quantity: this.qty(), extras: this.pickedExtras(), installed: this.installOptIn() });
   }
 
   /** The picker's staged extras as the add/update payload shape — only those with a
@@ -606,6 +630,9 @@ export class QuickViewDialogComponent {
   /** The combo chosen in the variant picker (null until a full combo is picked) —
    *  drives the "Add to ballpark" value. Reset per displayed item (the reset effect). */
   protected readonly chosenCombo = signal<{ values: Record<string, string>; price: number } | null>(null);
+  /** "Optional services" opt-in (Liam 2026-11-30) — install is opt-in, so this starts OFF
+   *  and rides the add payload. Reset per displayed item (the reset effect). */
+  protected readonly installOptIn = signal(false);
   /** The CTA price = the item's resolved variant/base unit price × the footer qty. (Add-ons show
    *  their own total in the add-on cart; the footer CTA is the parent item only.) */
   protected readonly ctaTotal = computed<number | null>(() => {
@@ -615,12 +642,20 @@ export class QuickViewDialogComponent {
   });
   /** The resolved parent unit price (chosen variant, else base). */
   protected readonly parentUnit = computed<number>(() => this.chosenCombo()?.price ?? this.displayItem()?.basePrice ?? 0);
+  /** The chosen variant's display label ("Double", "Ivory · Bedazzled") — the join of its
+   *  dimension values. Empty when nothing is picked. Shared by the add payload + the cart row
+   *  so the item cart shows the configured name (Liam 2026-11-30). */
+  protected readonly chosenLabel = computed<string>(() => {
+    const c = this.chosenCombo();
+    return c ? Object.values(c.values).join(' · ') : '';
+  });
   /** The parent row shown in the add-on cart (first row) — name + unit price; the cart's own
    *  qty stepper drives `qty` (pV2-ADDONS-02). Null when the item has no add-on options. */
   protected readonly parentCartLine = computed<{ name: string; cost: number; unit: string | null; timeUnit: string | null; serves: number | null } | null>(() => {
     const it = this.displayItem();
     if (!it || !this.addonChildren().length) return null;
-    return { name: it.name, cost: this.parentUnit(), unit: it.unit ?? null, timeUnit: it.timeUnit ?? null, serves: it.serves ?? null };
+    const label = this.chosenLabel();
+    return { name: label ? `${it.name} — ${label}` : it.name, cost: this.parentUnit(), unit: it.unit ?? null, timeUnit: it.timeUnit ?? null, serves: it.serves ?? null };
   });
   /** The CTA figure — the BUNDLE total (parent + add-ons) for an add-on item, else the plain
    *  parent total. So "Add to ballpark · £2,290" matches the cart (pV2-ADDONS-02). */
@@ -634,6 +669,12 @@ export class QuickViewDialogComponent {
   protected readonly addonLabel = computed<string>(() => {
     const meta = (this.displayItem()?.attributes as Record<string, unknown> | null)?.['addons_meta'] as { label?: unknown } | undefined;
     return typeof meta?.label === 'string' && meta.label.trim() ? meta.label.trim() : 'Add-on';
+  });
+  /** pV2-ADDONS-02 — BUNDLE sell-mode: its add-ons are PARTS that come with it, so the cart
+   *  auto-includes them (vs optional picks). Read from the item's stored packages_meta.soldAs. */
+  protected readonly isBundle = computed<boolean>(() => {
+    const meta = (this.displayItem()?.attributes as Record<string, unknown> | null)?.['packages_meta'] as { soldAs?: unknown } | undefined;
+    return meta?.soldAs === 'bundle';
   });
   // pV2 child-item unification — the ONE `children` list, split by type for display.
   protected readonly variantChildren = computed(() => childrenOfType(this.displayItem()?.children, 'variant'));
@@ -776,6 +817,7 @@ export class QuickViewDialogComponent {
       // navigating to a related/collection item is a fresh add → qty 1 (pV2-ADDONS-02).
       this.qty.set(atEntry ? (this.initialQty() ?? 1) : 1);
       this.chosenCombo.set(null);
+      this.installOptIn.set(false);
     });
 
     // Track the active pane's height (ResizeObserver → auto-height the sliding track).

@@ -35,6 +35,11 @@ export interface CatalogueItem {
   description: string | null;
   /** "Included Services" — what the install covers (install_description). */
   installDescription: string | null;
+  /** Optional-services install fee + basis (pV2, Liam 2026-11-30) — drives the live install
+   *  ROW in the configure cart. `installUnit='percentage'` → installCost is a % of the parent
+   *  subtotal; else a fixed fee (per order / per unit). Null when the item has no install price. */
+  installCost?: number | null;
+  installUnit?: string | null;
   basePrice: number | null;
   unit: string | null;
   /** Unit-driven size — platter "serves N" pack size (null/absent for other units). */

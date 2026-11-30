@@ -13,6 +13,9 @@ export interface AddedAddon {
   unit: string | null;
   timeUnit: string | null;
   qty: number;
+  /** pV2-ADDONS-02 — a bundle part auto-included at its authored qty; locked = the buyer can't
+   *  change its qty or remove it (it comes with the bundle). Undefined for a buyer-picked extra. */
+  lock?: boolean;
 }
 
 /** pV2-ADDONS-02 — the item's add-on picker + cart. Pick an add-on from the dropdown, click
@@ -28,12 +31,12 @@ export interface AddedAddon {
       <!-- Dropdown apparatus only when there are add-on OPTIONS to pick (type='addon'
            children). Related items are staged by the quick-view's plus button straight into
            the shared added list, so a related-only item shows just the order list below. -->
-      @if (addons().length) {
+      @if (pickableAddons().length) {
         <span class="bp-addon-pick__label">{{ label() }}</span>
         <div class="bp-addon-pick__row">
           <select class="bp-input-field bp-addon-pick__select" [value]="pick()" (change)="onPick($any($event.target).value)">
             <option value="">Choose a {{ labelLower() }}…</option>
-            @for (a of addons(); track a.id ?? a.name) {
+            @for (a of pickableAddons(); track a.id ?? a.name) {
               <option [value]="a.id ?? a.name">{{ a.name }}@if (a.cost) { — {{ a.cost | currency: 'GBP' : 'symbol' : '1.0-0' }}@if (unitOf(a); as u) {&nbsp;{{ u }}}}</option>
             }
           </select>
@@ -73,21 +76,48 @@ export interface AddedAddon {
               <div class="bp-addon-pick__pkghead">{{ p.name }}</div>
             }
           }
+          <!-- Install is a live % of the PRIMARY, so its row sits directly UNDER the parent (not
+               down with the add-ons), and its price is accent-pink to read as part of the primary
+               cost (Liam 2026-11-30). -->
+          @if (installActive()) {
+            <div class="bp-addon-pick__item">
+              <span class="bp-addon-pick__nameblock">
+                <span class="bp-addon-pick__name">{{ installLabel() }}</span>
+              </span>
+              <span class="bp-addon-pick__qty"></span>
+              <span class="bp-addon-pick__qtyunit"></span>
+              <span class="bp-addon-pick__price text-accent">{{ installAmount() | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
+              <span class="bp-addon-pick__rm" title="Optional service — toggle it above"><lucide-icon name="wrench" [size]="14" /></span>
+            </div>
+          }
           @for (x of added(); track $index) {
             <div class="bp-addon-pick__item">
               <span class="bp-addon-pick__nameblock">
                 <span class="bp-addon-pick__name">{{ x.name }}</span>
-                <span class="bp-addon-pick__rate">{{ x.cost | currency: 'GBP' : 'symbol' : '1.0-0' }} {{ unitOf(x) }}</span>
+                <!-- Locked part = a fixed bundle inclusion: hide the per-unit rate (£95), the line
+                     total alone reads as the package line (Liam 2026-11-28). Unlocked shows the rate. -->
+                @if (!x.lock) {
+                  <span class="bp-addon-pick__rate">{{ x.cost | currency: 'GBP' : 'symbol' : '1.0-0' }} {{ unitOf(x) }}</span>
+                }
               </span>
-              <app-qty-input class="bp-addon-pick__qty" [value]="x.qty" [label]="x.name" (qtyCommit)="setQty($index, $event)" />
+              <!-- Locked part (comes with the bundle) — qty fixed, not removable. Unlocked — stepper + remove. -->
+              @if (x.lock) {
+                <span class="bp-addon-pick__qty bp-addon-pick__qtyfixed">{{ x.qty }}</span>
+              } @else {
+                <app-qty-input class="bp-addon-pick__qty" [value]="x.qty" [label]="x.name" (qtyCommit)="setQty($index, $event)" />
+              }
               <span class="bp-addon-pick__qtyunit">{{ qtyUnit(x) }}</span>
               <span class="bp-addon-pick__price">{{ x.cost * x.qty | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
-              <button type="button" class="bp-addon-pick__rm" (click)="removeAt($index)" aria-label="Remove"><lucide-icon name="trash-2" [size]="15" /></button>
+              @if (x.lock) {
+                <span class="bp-addon-pick__rm" aria-label="Included with the bundle" title="Included with the bundle"><lucide-icon name="lock" [size]="14" /></span>
+              } @else {
+                <button type="button" class="bp-addon-pick__rm" (click)="removeAt($index)" aria-label="Remove"><lucide-icon name="trash-2" [size]="15" /></button>
+              }
             </div>
           }
-          <!-- The Total only sums once there's an add-on; a bare parent (no options picked)
-               reads as a single clean row, not "£X … Total £X" (Liam 2026-11-28). -->
-          @if (added().length) {
+          <!-- The Total sums once there's an add-on OR the install row; a bare parent (no options
+               picked, no install) reads as a single clean row, not "£X … Total £X" (Liam 2026-11-28). -->
+          @if (added().length || installActive()) {
             <div class="bp-addon-pick__total">
               <span class="bp-addon-pick__total-label">Total (excluding VAT)</span>
               <span class="bp-addon-pick__price">{{ total() | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
@@ -128,6 +158,8 @@ export interface AddedAddon {
       .bp-addon-pick__total-label { font-weight: 600; }
       .bp-addon-pick__unit { color: var(--color-text-secondary); font-size: var(--text-xs); }
       .bp-addon-pick__qty { flex: none; }
+      /* Locked part: the authored qty shown as plain text, aligned where the stepper sits. */
+      .bp-addon-pick__qtyfixed { text-align: center; min-width: 3rem; font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--color-text); }
       .bp-addon-pick__qtyunit { flex: none; width: 3.25rem; font-size: var(--text-sm); color: var(--color-text-secondary); }
       .bp-addon-pick__price { width: 5.5rem; flex: none; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
       .bp-addon-pick__rm, .bp-addon-pick__rm-spacer { width: 1.75rem; flex: none; }
@@ -143,6 +175,11 @@ export class AddonMultipickerComponent {
   /** The item's CURRENT bundle (pV2-ADDONS-02 full edit) — seeds the staged list when the
    *  quick-view is editing an in-project line. Empty = a fresh add (start with no extras). */
   readonly initial = input<AddedAddon[]>([]);
+  /** pV2-ADDONS-02 — BUNDLE mode: the parts come WITH the item, so auto-include every add-on in
+   *  the cart at its authored qty (not an empty optional pick). Locked parts can't be changed or
+   *  removed. Only seeds a fresh open (empty `initial`); editing an in-project bundle uses its
+   *  saved set. The host passes this when the item's sell-mode is 'bundle'. */
+  readonly autoInclude = input<boolean>(false);
   /** The PARENT item, shown as the first (non-removable) cart row so the cart reads the full
    *  bundle and its Total reconciles to the one quote row (Liam 2026-11-28). cost = per-unit.
    *  Null = no parent context (plain add-on list). */
@@ -150,15 +187,41 @@ export class AddonMultipickerComponent {
   /** The parent's qty — two-way so the host (quick-view) owns it for the add/update payload.
    *  Lives in the cart's parent row now (the footer qty stepper moved here). */
   readonly parentQty = model<number>(1);
+  /** Optional-services install (Liam 2026-11-30): the parent item's install fee + basis, and
+   *  whether the buyer opted in. When on, the cart shows a live install ROW. */
+  readonly installCost = input<number | null>(null);
+  readonly installUnit = input<string | null>(null);
+  readonly installOn = input<boolean>(false);
   /** The staged add-on lines — owned here; re-seeds from `initial` whenever the item (its
    *  `addons`) changes, so a previous item's picks never leak into the next (pV2-ADDONS-02). */
-  protected readonly added = linkedSignal<AddedAddon[]>(() => { this.addons(); return this.initial().map((x) => ({ ...x })); });
+  protected readonly added = linkedSignal<AddedAddon[]>(() => {
+    const init = this.initial();
+    // Editing an in-project bundle → its saved set wins.
+    if (init.length) return init.map((x) => ({ ...x }));
+    // BUNDLE fresh open → auto-include every part at its authored qty + lock (pV2-ADDONS-02).
+    if (this.autoInclude()) {
+      return this.addons().map((a) => ({
+        id: a.id, name: a.name, cost: Number(a.cost) || 0, unit: a.unit ?? null, timeUnit: a.timeUnit ?? null,
+        qty: Math.max(1, Number(a.attributes?.qty) || 1), lock: a.attributes?.lock === true,
+      }));
+    }
+    // Normal item → start empty; the buyer picks extras from the dropdown.
+    this.addons();
+    return [];
+  });
   /** The staged extras, read by the host (quick-view) at add time to build the bundle
    *  payload (pV2-ADDONS-02). Read-only view onto the internally-owned list. */
   readonly extras = this.added.asReadonly();
   /** The chosen option's cover — the host swaps the hero image to it (as a variant does). */
   readonly imageChange = output<string | null>();
 
+  /** Dropdown options = the add-ons a buyer can still PICK: exclude ones already in the cart
+   *  (adjust those with the row stepper) and locked parts (fixed in the bundle). When nothing is
+   *  left to pick the whole picker row hides (gated on length) — Liam 2026-11-28. */
+  protected readonly pickableAddons = computed<VariantChild[]>(() => {
+    const inCart = new Set(this.added().map((x) => x.id ?? x.name));
+    return this.addons().filter((a) => a.attributes?.lock !== true && !inCart.has(a.id ?? a.name));
+  });
   protected readonly pick = signal<string>('');
   /** The option currently chosen in the dropdown (for the description + image preview). */
   protected readonly pickedAddon = computed<VariantChild | null>(() => this.addons().find((a) => (a.id ?? a.name) === this.pick()) ?? null);
@@ -173,8 +236,28 @@ export class AddonMultipickerComponent {
   protected readonly total = computed(() => {
     const p = this.parentLine();
     const parentCost = p ? p.cost * this.parentQty() : 0;
-    return parentCost + this.added().reduce((s, x) => s + x.cost * x.qty, 0);
+    return parentCost + this.added().reduce((s, x) => s + x.cost * x.qty, 0) + this.installAmount();
   });
+
+  /** Is the install row showing? Opted in AND the item has an install fee. */
+  protected readonly installActive = computed(() => this.installOn() && (this.installCost() ?? 0) > 0);
+  /** The live install amount (Liam 2026-11-30). A PERCENTAGE install is a live % of the PARENT
+   *  subtotal (variant-resolved cost × its qty) — recomputed as qty/variant change, like the
+   *  contingency row; it does NOT include the add-ons. A fixed fee is flat per order, else × the
+   *  parent qty. 0 when not opted in. */
+  protected readonly installAmount = computed(() => {
+    if (!this.installActive()) return 0;
+    const cost = this.installCost() ?? 0;
+    const p = this.parentLine();
+    const parentSubtotal = p ? p.cost * this.parentQty() : 0;
+    if (this.installUnit() === 'percentage') return (parentSubtotal * cost) / 100;
+    if (this.installUnit() === 'per_order') return cost;
+    return cost * this.parentQty();
+  });
+  /** The install row's label — a percentage shows its rate ("Installation · 20%"). */
+  protected installLabel(): string {
+    return this.installUnit() === 'percentage' ? `Installation · ${this.installCost()}%` : 'Installation';
+  }
 
   protected unitOf(a: { unit?: string | null; timeUnit?: string | null; serves?: number | null; attributes?: { capacity?: number | null } | null }): string {
     return unitLabelFor(a?.unit, a?.timeUnit, a?.serves, a?.attributes?.capacity);
@@ -195,22 +278,32 @@ export class AddonMultipickerComponent {
     const imgs = Array.isArray(a?.images) ? a!.images : [];
     return (imgs.find((i) => i?.is_hero)?.url ?? imgs[0]?.url) ?? null;
   }
-  /** Add the dropdown's pick at qty 1 (adjust in the list). */
+  /** Add the dropdown's pick. If that item is ALREADY in the cart, bump its qty (+1) instead of
+   *  stacking a confusing duplicate line — standard cart behaviour, and shared across every item
+   *  style since they all use this picker (Liam 2026-11-28). A locked line is never merged into
+   *  (it's fixed) — but locked items aren't offered in the dropdown anyway. */
   protected add(): void {
     const key = this.pick();
     const a = this.addons().find((x) => (x.id ?? x.name) === key);
     if (!a) return;
-    this.added.update((list) => [
-      ...list,
-      { id: a.id, name: a.name, cost: Number(a.cost) || 0, unit: a.unit ?? null, timeUnit: a.timeUnit ?? null, qty: 1 },
-    ]);
+    const i = this.added().findIndex((x) => !x.lock && (x.id ?? x.name) === key);
+    if (i >= 0) {
+      this.added.update((list) => list.map((x, idx) => (idx === i ? { ...x, qty: x.qty + 1 } : x)));
+    } else {
+      this.added.update((list) => [
+        ...list,
+        { id: a.id, name: a.name, cost: Number(a.cost) || 0, unit: a.unit ?? null, timeUnit: a.timeUnit ?? null, qty: 1 },
+      ]);
+    }
     this.pick.set('');
   }
   protected setQty(i: number, q: number): void {
+    if (this.added()[i]?.lock) return; // locked part — qty is fixed (comes with the bundle)
     const n = Math.max(1, Math.floor(q) || 1);
     this.added.update((list) => list.map((x, idx) => (idx === i ? { ...x, qty: n } : x)));
   }
   protected removeAt(i: number): void {
+    if (this.added()[i]?.lock) return; // locked part — can't be removed
     this.added.update((list) => list.filter((_, x) => x !== i));
   }
 }

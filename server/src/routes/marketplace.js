@@ -572,7 +572,7 @@ router.get('/items', async (req, res, next) => {
     }
     vals.push(PAGE_SIZE, offset);
     const r = await pool.query(
-      `SELECT i.id, i.bpin, i.name, i.description, i.install_description, i.base_price, i.unit, i.images,
+      `SELECT i.id, i.bpin, i.name, i.description, i.install_description, i.install_cost, i.install_unit, i.base_price, i.unit, i.images,
               i.attributes, i.serves, i.time_unit,
               i.category_id, i.approval_status, i.status,
               -- v2dev: city lives in the address satellite, surfaced on supplier_directory
@@ -620,6 +620,10 @@ router.get('/items', async (req, res, next) => {
       parentName: row.parent_name ?? null, // the parent item's name for a child (quick-view context)
       description: row.description,
       installDescription: row.install_description,
+      // Install cost/unit (pV2 optional-services row, Liam 2026-11-30) — the configure cart
+      // renders a live install row = install% × parent subtotal (percentage) or a fixed fee.
+      installCost: row.install_cost === null ? null : Number(row.install_cost),
+      installUnit: row.install_unit ?? null,
       basePrice: row.base_price === null ? null : Number(row.base_price),
       unit: row.unit,
       // Unit-driven size for the price line: platter pack size (serves N) + the
