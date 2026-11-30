@@ -181,6 +181,22 @@ type Pane = 'item' | 'supplier';
                   @if (it.description) {
                     <div class="bp-md bp-body text-secondary" [innerHTML]="it.description | md"></div>
                   }
+                  <!-- Optional services (Liam 2026-11-30): the install service is an OPT-IN extra
+                       (real case: "standard service includes install & de-rig, but for an additional
+                       charge we'll work with the designer for 2 days…"). Sits under the parent
+                       description so the opt-in is ABOVE the cart it drives. A checkbox opts in; it
+                       rides the add payload (installOptIn) + shows the live install row in the cart. -->
+                  @if (it.installDescription) {
+                    <hr class="bp-qv2__rule" />
+                    <div>
+                      <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services</span>
+                      <label class="mt-2 flex cursor-pointer items-start gap-2.5">
+                        <input type="checkbox" class="bp-check mt-0.5 shrink-0" [checked]="installOptIn()"
+                               (change)="installOptIn.set(!installOptIn())" aria-label="Add the optional service" />
+                        <span class="bp-md bp-body-small text-secondary" [innerHTML]="it.installDescription | md"></span>
+                      </label>
+                    </div>
+                  }
                   <!-- Standing base price hides whenever the item has a variant picker
                        (Liam 2026-11-24): the variant buttons carry no price (showPrice
                        false) and the configured price rides the Add-to-ballpark CTA, so a
@@ -234,21 +250,6 @@ type Pane = 'item' | 'supplier';
                           <dd class="bp-body-small text-text">£{{ t.price }}</dd>
                         }
                       </dl>
-                    </div>
-                  }
-                  <!-- Optional services (Liam 2026-11-30): the install service is an OPT-IN extra
-                       (real case: "standard service includes install & de-rig, but for an
-                       additional charge we'll work with the designer for 2 days…"). A checkbox
-                       opts in; it rides the add payload (installOptIn). -->
-                  @if (it.installDescription) {
-                    <hr class="bp-qv2__rule" />
-                    <div>
-                      <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services</span>
-                      <label class="mt-2 flex cursor-pointer items-start gap-2.5">
-                        <input type="checkbox" class="bp-check mt-0.5 shrink-0" [checked]="installOptIn()"
-                               (change)="installOptIn.set(!installOptIn())" aria-label="Add the optional service" />
-                        <span class="bp-md bp-body-small text-secondary" [innerHTML]="it.installDescription | md"></span>
-                      </label>
                     </div>
                   }
                   <app-item-attribute-cards [attributes]="it.attributes ?? null" />
@@ -512,11 +513,14 @@ export class QuickViewDialogComponent {
   /** The parent line's CURRENT qty when editing a project item — seeds the cart's parent-row
    *  stepper so Update doesn't reset it. Null / add flow = start at 1 (pV2-ADDONS-02). */
   readonly initialQty = input<number | null>(null);
+  /** The line's CURRENT install opt-in when editing — seeds the Optional-services checkbox so
+   *  it reflects the saved state (not a stale unchecked), and shows the install row (Liam 2026-11-30). */
+  readonly initialInstalled = input<boolean>(false);
   readonly close = output<void>();
   readonly add = output<QuickAddEvent>();
   /** pV2-ADDONS-02 — the edited bundle: the parent's new qty + the complete desired add-on set,
    *  applied by the host via setLineExtras. Emitted from the "Update ballpark" action. */
-  readonly update = output<{ lineId: string; quantity: number; extras: { itemId: string; quantity: number }[] }>();
+  readonly update = output<{ lineId: string; quantity: number; extras: { itemId: string; quantity: number }[]; installed: boolean }>();
 
   // ── In-dialog navigation (pV2-ADDONS-02) ──────────────────────────────────
   // `item` is the ENTRY item (host-owned). Following a collection/related LINK pushes the
@@ -572,7 +576,7 @@ export class QuickViewDialogComponent {
   protected emitUpdate(): void {
     const lineId = this.editLineId();
     if (!lineId) return;
-    this.update.emit({ lineId, quantity: this.qty(), extras: this.pickedExtras() });
+    this.update.emit({ lineId, quantity: this.qty(), extras: this.pickedExtras(), installed: this.installOptIn() });
     this.close.emit();
   }
 
@@ -817,7 +821,9 @@ export class QuickViewDialogComponent {
       // navigating to a related/collection item is a fresh add → qty 1 (pV2-ADDONS-02).
       this.qty.set(atEntry ? (this.initialQty() ?? 1) : 1);
       this.chosenCombo.set(null);
-      this.installOptIn.set(false);
+      // Seed the install opt-in from the edited line (entry item only); a fresh add / a
+      // navigated-to related item starts off (Liam 2026-11-30).
+      this.installOptIn.set(atEntry ? this.initialInstalled() : false);
     });
 
     // Track the active pane's height (ResizeObserver → auto-height the sliding track).

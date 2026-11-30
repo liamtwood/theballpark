@@ -631,7 +631,7 @@ async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, 
  *  project isn't the org's / the item isn't visible. Atomic (Rule 1).
  *  `extras` (pV2-ADDONS-02) = chosen add-ons, each cloned as its own `kind='addon'`
  *  line in the same transaction. */
-async function addItem(orgId, projectId, itemId, variant = null, quantity = null, extras = null) {
+async function addItem(orgId, projectId, itemId, variant = null, quantity = null, extras = null, installed = null) {
   return withTransaction(async (client) => {
     const proj = await client.query(
       `SELECT guest_count, duration_days FROM projects
@@ -667,6 +667,13 @@ async function addItem(orgId, projectId, itemId, variant = null, quantity = null
     });
     if (parentRowId === null) return null;
 
+    // Optional-services opt-in (Liam 2026-11-30): install is opt-in (project_items.installed
+    // defaults false), so only flip it ON when the configure checkbox was ticked. Parent line
+    // only — the install fee is a % of the parent, never set on the add-on children.
+    if (installed === true) {
+      await client.query(`UPDATE project_items SET installed = true WHERE id = $1`, [parentRowId]);
+    }
+
     // pV2-ADDONS-02 — each chosen add-on extra becomes a `kind='addon'` CHILD of the
     // parent line (parent_id = the parent row). The bundle stays one unit: it sums in the
     // estimate (which now includes kind='addon' children), cascade-removes with the parent,
@@ -687,7 +694,7 @@ async function addItem(orgId, projectId, itemId, variant = null, quantity = null
  *  quantities on the kept, all in one transaction. Keyed on the add-on's catalogue
  *  item_id. Returns the refreshed parent line, or null if the project / parent line isn't
  *  the org's. The parent must be a top-level line (its own add-ons can't nest further). */
-async function setLineExtras(orgId, projectId, lineId, extras, quantity = null) {
+async function setLineExtras(orgId, projectId, lineId, extras, quantity = null, installed = null) {
   return withTransaction(async (client) => {
     const proj = await client.query(
       `SELECT guest_count, duration_days FROM projects
@@ -709,6 +716,16 @@ async function setLineExtras(orgId, projectId, lineId, extras, quantity = null) 
       await client.query(
         `UPDATE project_items SET quantity = $2, updated_at = NOW() WHERE id = $1`,
         [lineId, Math.floor(quantity)]
+      );
+    }
+
+    // Optional-services opt-in (Liam 2026-11-30): the configure "Update ballpark" persists the
+    // install choice on the parent. Tri-state — null leaves it untouched; true/false set it (the
+    // edit path can both opt in AND out, unlike add which only turns it on).
+    if (installed != null) {
+      await client.query(
+        `UPDATE project_items SET installed = $2, updated_at = NOW() WHERE id = $1`,
+        [lineId, !!installed]
       );
     }
 

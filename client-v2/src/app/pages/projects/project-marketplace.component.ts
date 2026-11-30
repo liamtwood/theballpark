@@ -187,7 +187,7 @@ export class ProjectMarketplaceComponent {
       this.toast.add({ severity: 'info', summary: 'Already in the ballpark.', life: 3000 });
       return;
     }
-    void this.onQuoteToggle(e.id, e.variant, e.quantity, e.extras);
+    void this.onQuoteToggle(e.id, e.variant, e.quantity, e.extras, e.installed);
   }
 
   /** The active-add dialog finished — the line + supplier brief were created
@@ -272,7 +272,7 @@ export class ProjectMarketplaceComponent {
    *  removal is via the cart / Ballpark Cost list ✕, not the card + (Liam QC
    *  2026-10-14; the + used to toggle the line back OUT). The card works in
    *  catalogue-item space (quoteIds is a Set of item_ids). */
-  protected async onQuoteToggle(itemId: string, variant: QuickAddEvent['variant'] = null, quantity?: number, extras?: QuickAddEvent['extras']): Promise<void> {
+  protected async onQuoteToggle(itemId: string, variant: QuickAddEvent['variant'] = null, quantity?: number, extras?: QuickAddEvent['extras'], installed?: boolean): Promise<void> {
     const id = this.projectId();
     if (this.quoteIds().has(itemId)) {
       this.toast.add({ severity: 'info', summary: 'Already in the ballpark.', life: 3000 });
@@ -288,7 +288,7 @@ export class ProjectMarketplaceComponent {
     }
     const before = this.quoteLines();
     try {
-      const line = await firstValueFrom(this.projects.addQuoteItem(id, itemId, variant, quantity, extras));
+      const line = await firstValueFrom(this.projects.addQuoteItem(id, itemId, variant, quantity, extras, installed));
       this.quoteLines.update((ls) => [...ls, line]);
       // The response is the PARENT line only; any add-on lines were created server-side
       // in the same request, so reload the quote to pull them in (pV2-ADDONS-02).

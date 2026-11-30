@@ -25,6 +25,9 @@ const ItemAddSchema = z.object({
   variant: VariantSchema.optional(),
   quantity: z.number().int().positive().optional(),
   extras: z.array(ExtraSchema).max(50).optional(),
+  // Opt-in to the item's optional install service at add time (Liam 2026-11-30) — the
+  // configure "Optional services" checkbox. Omitted/false = the line default (install off).
+  installed: z.boolean().optional(),
 });
 
 /** PUT /:id/items/:lineId/extras — reconcile a parent line's add-on bundle to this
@@ -32,6 +35,8 @@ const ItemAddSchema = z.object({
 const ExtrasUpdateSchema = z.object({
   quantity: z.number().int().positive().optional(),
   extras: z.array(ExtraSchema).max(50),
+  // Optional-services opt-in, persisted on the parent line (Liam 2026-11-30).
+  installed: z.boolean().optional(),
 });
 
 /** POST /:id/items/custom — add an ad-hoc line (no catalogue backing). */

@@ -444,7 +444,7 @@ import { ProjectCategoryBucket } from '../../core/projects/project.types';
 
     <!-- Quick View — read-only (the line is already in the ballpark). -->
     <app-quick-view-dialog [item]="quickItem()" [showAdd]="false" [preselectVariant]="quickVariant()"
-      [editLineId]="quickLineId()" [initialExtras]="quickExtras()" [initialQty]="quickQty()" (update)="onBundleUpdate($event)" (close)="closeQuickView()" />
+      [editLineId]="quickLineId()" [initialExtras]="quickExtras()" [initialQty]="quickQty()" [initialInstalled]="quickInstalled()" (update)="onBundleUpdate($event)" (close)="closeQuickView()" />
 
     <!-- Add Custom Line Item modal (Final view). -->
     @if (adding()) {
@@ -582,6 +582,9 @@ export class ProjectEstimateComponent {
   protected readonly quickLineId = signal<string | null>(null);
   protected readonly quickExtras = signal<AddedAddon[]>([]);
   protected readonly quickQty = signal<number>(1);
+  /** The opened line's current install opt-in — seeds the quick-view's Optional-services
+   *  checkbox + install row so the edit view reflects the saved state (Liam 2026-11-30). */
+  protected readonly quickInstalled = signal<boolean>(false);
 
   protected selectLine(l: QuoteLine): void {
     this.selectedItemId.set(l.id);
@@ -590,6 +593,7 @@ export class ProjectEstimateComponent {
     this.quickVariant.set(l.variant?.values ?? null);
     this.quickLineId.set(l.id);
     this.quickQty.set(l.quantity ?? 1);
+    this.quickInstalled.set(isInstalled(l));
     this.quickExtras.set(this.addonsFor(l.id).map((a) => ({
       id: a.itemId, name: a.name ?? '', cost: a.basePrice ?? 0, unit: a.unit ?? null, timeUnit: null, qty: a.quantity ?? 1,
     })));
@@ -607,10 +611,10 @@ export class ProjectEstimateComponent {
 
   /** "Update ballpark" from the quick-view — reconcile the parent line's add-on bundle to
    *  the edited set, then pull the fresh lines + cascade (pV2-ADDONS-02 full edit). */
-  protected async onBundleUpdate(e: { lineId: string; quantity: number; extras: { itemId: string; quantity: number }[] }): Promise<void> {
+  protected async onBundleUpdate(e: { lineId: string; quantity: number; extras: { itemId: string; quantity: number }[]; installed: boolean }): Promise<void> {
     this.closeQuickView();
     try {
-      await firstValueFrom(this.projects.setLineExtras(this.projectId(), e.lineId, e.quantity, e.extras));
+      await firstValueFrom(this.projects.setLineExtras(this.projectId(), e.lineId, e.quantity, e.extras, e.installed));
       this.lines.reload();
       this.est.reload();
     } catch (err) {

@@ -202,8 +202,8 @@ router.post('/:id/items', async (req, res, next) => {
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid input', details: z.flattenError(parsed.error).fieldErrors });
     }
-    const { itemId, variant, quantity, extras } = parsed.data;
-    const line = await lines.addItem(req.user.org_id, req.params.id, itemId, variant ?? null, quantity ?? null, extras ?? null);
+    const { itemId, variant, quantity, extras, installed } = parsed.data;
+    const line = await lines.addItem(req.user.org_id, req.params.id, itemId, variant ?? null, quantity ?? null, extras ?? null, installed ?? null);
     if (line === null) return res.status(404).json({ error: 'Project or item not found' });
     res.status(201).json(line);
   } catch (err) {
@@ -219,7 +219,7 @@ router.put('/:id/items/:lineId/extras', async (req, res, next) => {
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid input', details: z.flattenError(parsed.error).fieldErrors });
     }
-    const line = await lines.setLineExtras(req.user.org_id, req.params.id, req.params.lineId, parsed.data.extras, parsed.data.quantity ?? null);
+    const line = await lines.setLineExtras(req.user.org_id, req.params.id, req.params.lineId, parsed.data.extras, parsed.data.quantity ?? null, parsed.data.installed ?? null);
     if (line === null) return res.status(404).json({ error: 'Project or line not found' });
     res.json(line);
   } catch (err) {

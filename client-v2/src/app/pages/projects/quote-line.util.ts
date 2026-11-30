@@ -133,6 +133,10 @@ export function quoteLineToCatalogueItem(l: QuoteLine): CatalogueItem {
     name: l.name ?? '',
     description: l.description,
     installDescription: l.installDescription,
+    // Carry install cost/unit so the project Quick-view (edit) renders the live install
+    // ROW + seeds the Optional-services opt-in from the line (Liam 2026-11-30).
+    installCost: l.installCost ?? null,
+    installUnit: l.installUnit ?? null,
     basePrice: l.basePrice,
     unit: l.unit,
     timeUnit: l.timeUnit ?? null,
