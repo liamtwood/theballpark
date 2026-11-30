@@ -376,13 +376,16 @@ const WHATS_HOT = "What's Hot";
                   </div>
                 </div>
 
-                @if (soldAs() === 'single' || soldAs() === 'volume' || soldAs() === 'levels') {
+                @if (soldAs() === 'single' || soldAs() === 'volume' || soldAs() === 'levels' || soldAs() === 'bundle') {
                 <!-- Cost: single + levels (levels = base + option-level upcharges). Volume's
-                     price IS its tiers (no base cost). Volume block below: single + volume. -->
-                @if (soldAs() === 'single' || soldAs() === 'levels') {
+                     price IS its tiers (no base cost). Volume block below: single + volume.
+                     Bundle MAY carry its own price + unit (Liam 2026-11-30): a package price
+                     (e.g. "£800 / week") with its parts as inclusions, OR left blank so the
+                     parts drive the total. -->
+                @if (soldAs() === 'single' || soldAs() === 'levels' || soldAs() === 'bundle') {
                 <div class="bp-qv-spec mt-4">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> Cost</span>
+                    <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> {{ soldAs() === 'bundle' ? 'Bundle Cost' : 'Cost' }}</span>
                     @if (isEdit) {
                       <div class="flex items-center gap-2">
                         @if (estimateTotal() !== null) {
@@ -482,15 +485,19 @@ const WHATS_HOT = "What's Hot";
                    seeded by "How is this sold?" above. One mechanism for packages /
                    options / sizes / spaces. -->
               <div class="bp-qv-spec mt-4">
-                <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ packagesMeta().label || 'Package' }}</span>
-                <!-- Group config: what it's called + how the buyer picks (pV2-STORE-PACKAGES-01). -->
-                <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <app-edit-field label="Group label" density="page" [editing]="true" [value]="packagesMeta().label" (valueChange)="patchPackagesMeta({ label: $event })" />
-                  <app-edit-field label="Show as" type="select" density="page" [options]="presentationOptions" [editing]="true" [value]="packagesMeta().presentation" (valueChange)="patchPackagesMeta({ presentation: $any($event) })" />
-                  <app-edit-field label="Selection" type="select" density="page" [options]="selectOptions" [editing]="true" [value]="packagesMeta().select" (valueChange)="patchPackagesMeta({ select: $any($event) })" />
-                </div>
-                @if (packagesMeta().select === 'multi') {
-                  <p class="bp-caption text-secondary mt-1">Multipick shows as pick-one for now — multi-line selection lands with add-ons.</p>
+                @if (soldAs() === 'bundle') {
+                  <!-- Bundle: the pricing-page grid IS the cart prefill — no group config needed,
+                       the items just auto-add (Liam 2026-11-30). Same editor as Add-ons. -->
+                  <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> Bundle Cart Items</span>
+                  <p class="bp-caption text-secondary mt-1">Any items added below are automatically added to the buyer's cart.</p>
+                } @else {
+                  <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ packagesMeta().label || 'Package' }}</span>
+                  <!-- Group config: what it's called + how the buyer picks (pV2-STORE-PACKAGES-01). -->
+                  <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <app-edit-field label="Group label" density="page" [editing]="true" [value]="packagesMeta().label" (valueChange)="patchPackagesMeta({ label: $event })" />
+                    <app-edit-field label="Show as" type="select" density="page" [options]="presentationOptions" [editing]="true" [value]="packagesMeta().presentation" (valueChange)="patchPackagesMeta({ presentation: $any($event) })" />
+                    <app-edit-field label="Selection" type="select" density="page" [options]="selectOptions" [editing]="true" [value]="packagesMeta().select" (valueChange)="patchPackagesMeta({ select: $any($event) })" />
+                  </div>
                 }
                 <!-- Chips (one per package) + Add — the SAME chip the buyer sees.
                      Click a chip to edit that package in the form below. -->
@@ -1004,7 +1011,7 @@ export class ItemEditComponent {
     this.scheduleSave();
   }
   protected readonly presentationOptions: EditFieldOption[] = [{ label: 'Buttons', value: 'buttons' }, { label: 'Picklist', value: 'picklist' }];
-  protected readonly selectOptions: EditFieldOption[] = [{ label: 'Pick one', value: 'one' }, { label: 'Multipick (coming soon)', value: 'multi' }];
+  protected readonly selectOptions: EditFieldOption[] = [{ label: 'Pick one', value: 'one' }, { label: 'Multipick', value: 'multi' }];
   protected readonly rawAttributes = signal<Record<string, unknown>>({});
 
   // pV2-STORE-VARIANTS-EDIT-01 — the variant matrix (attributes.variants), edited in

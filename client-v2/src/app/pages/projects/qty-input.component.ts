@@ -22,7 +22,7 @@ import { LucideAngularModule } from 'lucide-angular';
       </button>
       <input
         type="number"
-        min="1"
+        [min]="min()"
         step="1"
         inputmode="numeric"
         class="bp-qty-input"
@@ -42,6 +42,9 @@ export class QtyInputComponent {
   readonly value = input.required<number>();
   /** Item name — used only for the accessible label. */
   readonly label = input<string | null>('');
+  /** Minimum allowed value (default 1). Included bundle items pass 0 — they can't be
+   *  removed but can be dialled to 0 (Liam 2026-11-30). */
+  readonly min = input<number>(1);
   readonly qtyCommit = output<number>();
 
   /** Draft string, re-seeded whenever the bound value changes (optimistic
@@ -66,13 +69,13 @@ export class QtyInputComponent {
    *  value. Clamps to ≥ 1; emits only when it actually changes. */
   protected step(delta: number): void {
     const base = this.parsedDraft() ?? this.value();
-    const next = Math.max(1, base + delta);
+    const next = Math.max(this.min(), base + delta);
     this.draft.set(String(next));
     if (next !== this.value()) this.qtyCommit.emit(next);
   }
 
   private parsedDraft(): number | null {
     const n = Math.floor(Number(this.draft()));
-    return Number.isFinite(n) && n >= 1 ? n : null;
+    return Number.isFinite(n) && n >= this.min() ? n : null;
   }
 }

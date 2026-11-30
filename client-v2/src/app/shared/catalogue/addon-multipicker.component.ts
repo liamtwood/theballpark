@@ -94,22 +94,19 @@ export interface AddedAddon {
             <div class="bp-addon-pick__item">
               <span class="bp-addon-pick__nameblock">
                 <span class="bp-addon-pick__name">{{ x.name }}</span>
-                <!-- Locked part = a fixed bundle inclusion: hide the per-unit rate (£95), the line
-                     total alone reads as the package line (Liam 2026-11-28). Unlocked shows the rate. -->
-                @if (!x.lock) {
+                <!-- Show the per-unit rate when the part is priced (so an open bundle reads
+                     "£95 each"); a £0 inclusion under a fixed package price shows no rate. -->
+                @if (x.cost) {
                   <span class="bp-addon-pick__rate">{{ x.cost | currency: 'GBP' : 'symbol' : '1.0-0' }} {{ unitOf(x) }}</span>
                 }
               </span>
-              <!-- Locked part (comes with the bundle) — qty fixed, not removable. Unlocked — stepper + remove. -->
-              @if (x.lock) {
-                <span class="bp-addon-pick__qty bp-addon-pick__qtyfixed">{{ x.qty }}</span>
-              } @else {
-                <app-qty-input class="bp-addon-pick__qty" [value]="x.qty" [label]="x.name" (qtyCommit)="setQty($index, $event)" />
-              }
+              <!-- Included (locked) parts can't be removed but dial to 0 (min 0); optional
+                   add-ons are a normal stepper (min 1) + remove (Liam 2026-11-30). -->
+              <app-qty-input class="bp-addon-pick__qty" [value]="x.qty" [min]="x.lock ? 0 : 1" [label]="x.name" (qtyCommit)="setQty($index, $event)" />
               <span class="bp-addon-pick__qtyunit">{{ qtyUnit(x) }}</span>
               <span class="bp-addon-pick__price">{{ x.cost * x.qty | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
               @if (x.lock) {
-                <span class="bp-addon-pick__rm" aria-label="Included with the bundle" title="Included with the bundle"><lucide-icon name="lock" [size]="14" /></span>
+                <span class="bp-addon-pick__rm" aria-label="Included — can't remove; set to 0 to skip" title="Included — can't remove; set to 0 to skip"><lucide-icon name="lock" [size]="14" /></span>
               } @else {
                 <button type="button" class="bp-addon-pick__rm" (click)="removeAt($index)" aria-label="Remove"><lucide-icon name="trash-2" [size]="15" /></button>
               }
@@ -198,16 +195,19 @@ export class AddonMultipickerComponent {
     const init = this.initial();
     // Editing an in-project bundle → its saved set wins.
     if (init.length) return init.map((x) => ({ ...x }));
-    // BUNDLE fresh open → auto-include every part at its authored qty + lock (pV2-ADDONS-02).
-    if (this.autoInclude()) {
-      return this.addons().map((a) => ({
-        id: a.id, name: a.name, cost: Number(a.cost) || 0, unit: a.unit ?? null, timeUnit: a.timeUnit ?? null,
-        qty: Math.max(1, Number(a.attributes?.qty) || 1), lock: a.attributes?.lock === true,
-      }));
-    }
-    // Normal item → start empty; the buyer picks extras from the dropdown.
-    this.addons();
-    return [];
+    // INCLUDED items (lock=true) auto-show at their authored qty — which can be 0 for an
+    // "open bundle" the buyer fills in; they can't be removed but dial to 0 (Liam 2026-11-30).
+    // OPTIONAL add-ons (unlocked) start out and are picked from the dropdown. Driven by the
+    // lock flag, not a bundle flag — any item can have both included parts + optional extras.
+    return this.addons()
+      .filter((a) => a.attributes?.lock === true)
+      .map((a) => {
+        const q = Number(a.attributes?.qty);
+        return {
+          id: a.id, name: a.name, cost: Number(a.cost) || 0, unit: a.unit ?? null, timeUnit: a.timeUnit ?? null,
+          qty: Number.isFinite(q) ? Math.max(0, Math.floor(q)) : 1, lock: true,
+        };
+      });
   });
   /** The staged extras, read by the host (quick-view) at add time to build the bundle
    *  payload (pV2-ADDONS-02). Read-only view onto the internally-owned list. */
@@ -298,8 +298,9 @@ export class AddonMultipickerComponent {
     this.pick.set('');
   }
   protected setQty(i: number, q: number): void {
-    if (this.added()[i]?.lock) return; // locked part — qty is fixed (comes with the bundle)
-    const n = Math.max(1, Math.floor(q) || 1);
+    // Included (locked) parts dial to 0 (can't remove, but can be skipped); optional add-ons ≥ 1.
+    const floor = this.added()[i]?.lock ? 0 : 1;
+    const n = Math.max(floor, Math.floor(Number(q)) || 0);
     this.added.update((list) => list.map((x, idx) => (idx === i ? { ...x, qty: n } : x)));
   }
   protected removeAt(i: number): void {
