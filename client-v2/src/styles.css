@@ -2522,8 +2522,12 @@ a.bp-contact-pill:hover { border-color: var(--theme-accent); }
    | BALLPARK | trash. */
 .bp-estimate-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 104px 148px 104px 92px 64px;
-  align-items: center;
+  /* ITEM · QTY · TIME · INSTALLED · COSTED BY · BALLPARK · ACTION (D13, Liam
+     2026-11-30 — TIME + INSTALLED promoted to columns, QUICK VIEW removed; the
+     item name/thumb opens the cart). TIME/INSTALLED hold a stacked value +
+     caption, so they're a touch wider than QTY. */
+  grid-template-columns: minmax(0, 1fr) 104px 128px 116px 148px 92px 64px;
+  align-items: start;
   gap: 0.75rem;
 }
 /* The small uppercase muted column labels above the estimate rows. */
@@ -2611,10 +2615,14 @@ input.bp-input-field::-webkit-inner-spin-button { -webkit-appearance: none; marg
   background: var(--theme-accent);
   clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
 }
-.bp-check:checked { border-color: var(--theme-accent); }
+/* @tailwindcss/forms sets `[type=checkbox]:checked { background-color: currentColor }`
+   (specificity 0,2,0) which out-ranks .bp-check's base `background` (0,1,0) and repaints
+   the box the forms blue. Re-assert the surface bg + kill the forms SVG here (same 0,2,0,
+   later in source → wins) so the accent ::before tick shows, never the blue. */
+.bp-check:checked { border-color: var(--theme-accent); background-color: var(--color-surface); background-image: none; }
 .bp-check:checked::before { transform: scale(1); }
 /* Indeterminate (group "some selected") — accent dash, never the browser-default blue. */
-.bp-check:indeterminate { border-color: var(--theme-accent); }
+.bp-check:indeterminate { border-color: var(--theme-accent); background-color: var(--color-surface); background-image: none; }
 .bp-check:indeterminate::before {
   transform: scale(1);
   clip-path: none;

@@ -57,52 +57,83 @@ import { StatusPillComponent } from '../../shared/status-pill/status-pill.compon
         @if (line().variant?.label) {
           <div class="bp-meta mt-0.5 truncate text-secondary"><lucide-icon name="layers" [size]="12" class="mr-1 inline align-[-1px]" />{{ line().variant!.label }}</div>
         }
-        @if (line().basePrice != null && !isPackage()) {
-          <!-- Rate · unit · (how many) — the selected count in the line's own unit:
-               "£1,800 per week (1)", "£27.40 per guest (100)" (Liam 2026-11-28). -->
-          <div class="bp-meta mt-0.5 truncate text-secondary">{{ displayUnit() | currency: cur() : 'symbol' : rateDigits() }}@if (unitLabel(); as u) {&nbsp;{{ u }}}&nbsp;({{ line().quantity }})</div>
-        }
+        <!-- D13 (Liam 2026-11-30): the per-unit rate moved OUT of the name stack and now
+             stacks under its unit's column (QTY for count units, TIME for time). The
+             install control moved to its own INSTALLED column. The name area is just
+             name + status + variant + the add-on hint. -->
         <!-- pV2-ADDONS-02 — the Ballpark figure is the BUNDLE total; this hint says so (the
              itemised add-ons live in the quick-view cart). -->
         @if (addonCount() > 0) {
           <div class="bp-meta mt-0.5 truncate text-secondary"><lucide-icon name="plus" [size]="12" class="mr-1 inline align-[-1px]" />includes {{ addonCount() }} add-on{{ addonCount() === 1 ? '' : 's' }}</div>
         }
-        <label class="mt-1.5 flex w-fit items-center gap-2.5" [class.opacity-40]="!canInstall() || !canEdit()"
-               [title]="canInstall() ? 'Include installation' : 'No install price'">
-          @if (canInstall()) {
-            <!-- Install price + basis, so the agent sees what install costs. -->
-            <span class="bp-meta text-secondary">
-              @if (line().installUnit === 'percentage') {
-                {{ line().installCost }}% install
-              } @else {
-                {{ line().installCost | currency: cur() : 'symbol' : '1.0-2' }} install@if (line().installUnit === 'per_order') { / order } @else { / {{ unitText() }} }
-              }
-            </span>
-          }
-          <span class="bp-meta">Installed?</span>
-          <input type="checkbox" class="bp-check" [checked]="installed()" [disabled]="!canInstall() || !canEdit()" (change)="installToggle.emit()" />
-        </label>
       </div>
     </div>
 
-    <!-- QTY — a package has no qty of its own (the counts live on its add-ons); its cell
-         stays empty to hold the grid column. -->
+    <!-- QTY — the container count ("how many"). A package's counts live on its add-ons,
+         so its cell is empty. For a TIME item the editable number is the duration and
+         lives in the TIME cell, so QTY reads a static × 1 (a separate, editable count
+         lands with the container model). The rate stacks here for count units. -->
     @if (isPackage()) {
       <span></span>
-    } @else if (canEdit()) {
-      <!-- Stop clicks in the qty control from bubbling to the row's select
-           (which opens the item preview) — you're editing qty, not opening. -->
-      <app-qty-input [value]="line().quantity" [label]="line().name ?? 'item'"
-                     (click)="$event.stopPropagation()" (qtyCommit)="qtyChange.emit($event)" />
+    } @else if (isTime()) {
+      <span class="bp-body-small text-secondary" title="One — set the duration under Time">× 1</span>
     } @else {
-      <span class="bp-body-small text-secondary" title="Out for quote — change it in the inbox">× {{ line().quantity }}</span>
+      <div class="flex min-w-0 flex-col items-start gap-1">
+        @if (canEdit()) {
+          <!-- Stop clicks in the qty control from bubbling to the row's select
+               (which opens the item preview) — you're editing qty, not opening. -->
+          <app-qty-input [value]="line().quantity" [label]="line().name ?? 'item'"
+                         (click)="$event.stopPropagation()" (qtyCommit)="qtyChange.emit($event)" />
+        } @else {
+          <span class="bp-body-small text-secondary" title="Out for quote — change it in the inbox">× {{ line().quantity }}</span>
+        }
+        @if (line().basePrice != null) {
+          <span class="bp-meta truncate text-secondary">{{ displayUnit() | currency: cur() : 'symbol' : rateDigits() }}@if (unitLabel(); as u) {&nbsp;{{ u }}}</span>
+        }
+      </div>
+    }
+
+    <!-- TIME — a persistent column (D12): valued only when the BASE unit is time. Holds
+         the editable duration + its per-time rate; blank for count units. The duration
+         is today's single quantity field; QTY/TIME split cleanly when the model lands. -->
+    @if (!isPackage() && isTime()) {
+      <div class="flex min-w-0 flex-col items-start gap-1">
+        @if (canEdit()) {
+          <app-qty-input [value]="line().quantity" [label]="(line().name ?? 'item') + ' duration'"
+                         (click)="$event.stopPropagation()" (qtyCommit)="qtyChange.emit($event)" />
+        } @else {
+          <span class="bp-body-small text-secondary" title="Out for quote — change it in the inbox">{{ line().quantity }}</span>
+        }
+        <span class="bp-meta text-secondary">{{ timeUnitLabel() }}</span>
+        @if (line().basePrice != null) {
+          <span class="bp-meta truncate text-secondary">{{ displayUnit() | currency: cur() : 'symbol' : rateDigits() }}@if (unitLabel(); as u) {&nbsp;{{ u }}}</span>
+        }
+      </div>
+    } @else {
+      <span></span>
+    }
+
+    <!-- INSTALLED — its own column (D13): the toggle + the install fee stacked beneath
+         it. Only when the line carries an install price; blank otherwise. -->
+    @if (canInstall()) {
+      <label class="flex min-w-0 flex-col items-start gap-1" [class.opacity-40]="!canEdit()"
+             [title]="installed() ? 'Installation included' : 'Add installation'">
+        <input type="checkbox" class="bp-check" [checked]="installed()" [disabled]="!canEdit()"
+               (change)="installToggle.emit()" (click)="$event.stopPropagation()" />
+        <span class="bp-meta truncate text-secondary">
+          @if (line().installUnit === 'percentage') {
+            {{ line().installCost }}%
+          } @else {
+            {{ line().installCost | currency: cur() : 'symbol' : '1.0-2' }}@if (line().installUnit === 'per_order') {&nbsp;/ order} @else {&nbsp;/ {{ unitText() }}}
+          }
+        </span>
+      </label>
+    } @else {
+      <span></span>
     }
 
     <!-- COSTED BY — the supplier (catalogue owner); custom lines have none. -->
     <span class="bp-meta min-w-0 truncate text-secondary" [title]="line().supplierName ?? ''">{{ line().supplierName || (line().isCustom ? '—' : 'Supplier') }}</span>
-
-    <!-- QUICK VIEW — opens the same item preview as the name/thumb. -->
-    <button type="button" class="bp-pill bp-pill--accent justify-self-start" (click)="$event.stopPropagation(); select.emit()" [attr.aria-label]="'Quick view ' + line().name">Quick view</button>
 
     <!-- BALLPARK — the line total. -->
     <span class="bp-body-small tabular-nums text-secondary" [class.line-through]="isDeclined()" [class.text-muted]="isDeclined()"
@@ -167,6 +198,15 @@ export class EstimateItemRowComponent {
   /** Bold the pill when the line is on the agency (the supplier sent last) — Liam 2026-10-30. */
   protected needsYou(): boolean { return needsYou(this.line(), 'buyer'); }
   protected unitText(): string { return unitPlain(this.line().unit); }
+  /** A time-based line (unit 'time') — its editable number is a DURATION, shown in the
+   *  TIME column; count reads × 1 until the container model splits qty/time (D12). */
+  protected readonly isTime = computed(() => this.line().unit === 'time');
+  /** The duration unit, pluralised off the current quantity — "week" / "weeks",
+   *  "night" / "nights" (item_time_unit values pluralise with a plain +s). */
+  protected timeUnitLabel(): string {
+    const tu = this.line().timeUnit || 'period';
+    return (this.line().quantity ?? 1) === 1 ? tu : `${tu}s`;
+  }
   /** The per-unit rate suffix — the SHARED label ("per week", "per guest", "" for each), so
    *  'time' resolves to its timeUnit (not the raw "time") and per_guest reads once, not
    *  "per per guest" (Liam 2026-11-28). */

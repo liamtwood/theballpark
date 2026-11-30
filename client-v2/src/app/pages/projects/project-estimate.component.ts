@@ -303,8 +303,9 @@ import { ProjectCategoryBucket } from '../../core/projects/project.types';
                     <div class="bp-estimate-grid border-b border-hairline px-3 py-2">
                       <span class="bp-estimate-th">Item</span>
                       <span class="bp-estimate-th">Qty</span>
+                      <span class="bp-estimate-th">Time</span>
+                      <span class="bp-estimate-th">Installed</span>
                       <span class="bp-estimate-th">Costed by</span>
-                      <span class="bp-estimate-th">Quick view</span>
                       <span class="bp-estimate-th">Ballpark</span>
                       <span class="bp-estimate-th">Action</span>
                     </div>
