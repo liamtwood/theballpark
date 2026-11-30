@@ -132,7 +132,9 @@ export interface VariantChild {
   serves?: number | null;
   /** The time granularity (hour/day/week) when unit = 'time'. */
   timeUnit?: string | null;
-  attributes?: { color?: string | null; capacity?: number | null; size?: string | null } | null;
+  attributes?: { color?: string | null; capacity?: number | null; size?: string | null;
+    // pV2-ADDONS-02 — a bundle part's authored default qty + lock (buyer can't change a locked part).
+    qty?: number | string | null; lock?: boolean | null } | null;
   images?: { url?: string; is_hero?: boolean }[] | null;
   /** pV2 child-item unification — the one `children` list carries the type; display
    *  surfaces filter by it (variant / addon / component are identical rows). */

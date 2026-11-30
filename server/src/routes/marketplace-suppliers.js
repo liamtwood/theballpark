@@ -185,6 +185,28 @@ router.get('/suppliers/:id', async (req, res, next) => {
         WHERE (id::text = $1 OR handle = $1)`,
       [key]
     );
+    // supplier_directory is active-supplier only (type='supplier' AND status='active'),
+    // so a supplier that isn't live yet (newcomer awaiting approval, or suspended) misses
+    // here. The people who MUST still open it are the ballpark admin (approving/editing it)
+    // and its OWNER (viewing their own store after a context switch) — both need it BEFORE
+    // it goes active. So fall back to the orgs row directly, and let RLS decide WHO: the
+    // read rides the pinned client, and orgs_self (0002: USING id = app_current_org() OR
+    // app_is_admin()) returns the row only to the org's own active context or a ballpark
+    // admin. A public/agent viewer matches neither → 0 rows → stays 404, so inactive
+    // suppliers never leak to the marketplace. (Active suppliers resolve above and never
+    // reach this.)
+    if (!r.rows.length) {
+      const a = await pool.query(
+        `SELECT o.id, o.handle, o.name, o.description, o.website, o.logo_url, o.cover_image_url, o.images,
+                loc.city, loc.country
+           FROM orgs o
+           LEFT JOIN LATERAL address_locality(o.primary_address_id) loc(city, country) ON true
+          WHERE (o.id::text = $1 OR o.handle = $1) AND o.deleted_at IS NULL
+          LIMIT 1`,
+        [key]
+      );
+      if (a.rows.length) r.rows = a.rows;
+    }
     if (!r.rows.length) return res.status(404).json({ error: 'Supplier not found' });
     const orgId = r.rows[0].id; // resolved UUID — key may be a handle
     // pV2-STORE-CAT-DISPLAY-01 — counts must match the /items list SCOPE, or the
@@ -276,6 +298,14 @@ router.get('/suppliers/:id/subcategories', async (req, res, next) => {
     const key = String(req.params.id || '');
     if (!key || key.length > 200) return res.status(400).json({ error: 'Invalid id' });
     const sup = await pool.query('SELECT id FROM supplier_directory WHERE (id::text = $1 OR handle = $1)', [key]);
+    // Fallback (mirrors GET /suppliers/:id): resolve the org id directly from orgs for a
+    // not-yet-active supplier so the rail loads while an admin approves it / an owner views
+    // their own store. RLS (orgs_self) scopes WHO: own active context or a ballpark admin;
+    // a public/agent viewer matches neither → 0 rows → stays 404.
+    if (!sup.rows.length) {
+      const a = await pool.query('SELECT id FROM orgs WHERE (id::text = $1 OR handle = $1) AND deleted_at IS NULL LIMIT 1', [key]);
+      if (a.rows.length) sup.rows = a.rows;
+    }
     if (!sup.rows.length) return res.status(404).json({ error: 'Supplier not found' });
     const orgId = sup.rows[0].id;
     // Two row kinds, one shape: real subcats + a CATCH-ALL row per category

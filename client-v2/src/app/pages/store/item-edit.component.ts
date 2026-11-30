@@ -29,6 +29,7 @@ import { ImagePickerComponent } from '../../shared/image-picker/image-picker.com
 import { DrawerComponent } from '../../shared/drawer/drawer.component';
 import { ItemEditActionsComponent } from './item-edit-actions.component';
 import { CollectionsPickerComponent } from './collections-picker.component';
+import { BundlePartPickerComponent, BundlePartPick } from './bundle-part-picker.component';
 import { ItemVariantsEditorComponent } from './item-variants-editor.component';
 import { ItemVariantPickerComponent } from '../../shared/catalogue/item-variant-picker.component';
 import { CustomizeDialogComponent } from '../projects/customize-dialog.component';
@@ -88,6 +89,7 @@ const WHATS_HOT = "What's Hot";
     ImageGalleryComponent, ImagePickerComponent, DrawerComponent,
     ItemEditActionsComponent, ItemAttributeCardsComponent, SaveStatePillComponent, CollectionsPickerComponent,
     ItemVariantsEditorComponent, ItemVariantPickerComponent, ItemChildrenEditorComponent, DescribeGroupsComponent, CustomizeDialogComponent, DecimalPipe, MdHelpComponent,
+    BundlePartPickerComponent,
   ],
   providers: [MessageService],
   template: `
@@ -265,6 +267,14 @@ const WHATS_HOT = "What's Hot";
                   <app-edit-field label="Show as" type="select" density="page" [options]="presentationOptions" [editing]="true" [value]="addonsMeta().presentation" (valueChange)="patchAddonsMeta({ presentation: $any($event) })" />
                   <app-edit-field label="Selection" type="select" density="page" [options]="selectOptions" [editing]="true" [value]="addonsMeta().select" (valueChange)="patchAddonsMeta({ select: $any($event) })" />
                 </div>
+                <!-- pV2-ADDONS-BUNDLE-REF-01 — curate a part by referencing one of your items
+                     (+ its variant), rather than hand-typing it. Lands as a part row below. -->
+                <div class="mt-3 flex justify-end">
+                  <button type="button" class="bp-btn-outline bp-body-small" (click)="partPickerOpen.set(true)">
+                    <lucide-icon name="layers" [size]="14" /> Add from catalogue
+                  </button>
+                </div>
+                <app-bundle-part-picker [(open)]="partPickerOpen" [supplierId]="bundleOrgId()" [excludeId]="itemId" (picked)="onPickPart($event)" />
                 <app-item-children-editor
                   [rows]="addons()"
                   [selectedIndex]="selectedAddon()"
@@ -940,6 +950,12 @@ export class ItemEditComponent {
   // pV2-ADDONS-01 — add-ons group config (same controls as packages; buyer multi-picks).
   protected readonly addonsMeta = signal<PackagesMeta>({ label: 'Add-on', presentation: 'buttons', select: 'multi', soldAs: '' });
   protected patchAddonsMeta(p: Partial<PackagesMeta>): void { this.addonsMeta.update((m) => ({ ...m, ...p })); this.scheduleSave(); }
+  // pV2-ADDONS-BUNDLE-REF-01 — the "Add from catalogue" part picker (bundle authoring).
+  protected readonly partPickerOpen = signal(false);
+  /** The org whose catalogue the picker lists — the bundle's own org (admin edit route,
+   *  the loaded item, else the viewer's active org). You bundle your own kit. */
+  protected readonly bundleOrgId = computed<string | null>(() =>
+    this.targetOrgId ?? this.itemRes.value()?.org_id ?? this.auth.user()?.activeOrgId ?? null);
 
   // ── "How is this sold?" — category-driven sell modes (sell-modes.ts) ──────
   /** The item's TOP category name (form.category_id → the categories list). */
@@ -978,6 +994,9 @@ export class ItemEditComponent {
       if (!ok) return;
     }
     this.packagesMeta.set({ ...seed.meta, soldAs: code });
+    // Bundle authors its PARTS as add-on child rows in the grid — flip the Add Ons
+    // presentation to the picklist grid so the supplier builds parts there.
+    if (code === 'bundle') this.addonsMeta.update((m) => ({ ...m, presentation: 'picklist' }));
     if (willReplaceRows) {
       this.packages.set(seed.rows.map((r) => ({ name: r.name, description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit: seed.rowUnit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: r.color ?? '' })));
       this.selectedPackage.set(0);
@@ -1350,7 +1369,7 @@ export class ItemEditComponent {
       });
       const meta = (attrs['packages_meta'] ?? {}) as Partial<PackagesMeta>;
       const soldAsRaw = meta.soldAs;
-      const soldAsOk = (['single', 'tiers', 'sizes', 'spaces', 'custom', 'volume', 'levels'] as const).includes(soldAsRaw as SellModeCode);
+      const soldAsOk = ALL_SELL_MODES.includes(soldAsRaw as SellModeCode);
       this.packagesMeta.set({
         label: typeof meta.label === 'string' && meta.label.trim() ? meta.label : 'Package',
         presentation: meta.presentation === 'picklist' ? 'picklist' : 'buttons',
@@ -1421,6 +1440,19 @@ export class ItemEditComponent {
   // ── Add-ons (child items, type='addon') — same editor, own list (pV2-ADDONS-01) ──
   protected addAddon(): void {
     this.addons.update((a) => [...a, { name: '', description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit: '', serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
+    this.selectedAddon.set(this.addons().length - 1);
+    this.scheduleSave();
+  }
+  /** pV2-ADDONS-BUNDLE-REF-01 — a catalogue item (+ variant) was picked: fold it into the
+   *  Add-Ons grid as a part row seeded from the item (name/cost/unit/image snapshot) and
+   *  linked back via source_item_id/variant_id. Qty comes from the picker; lock/reprice are
+   *  set in the grid afterwards. */
+  protected onPickPart(p: BundlePartPick): void {
+    this.addons.update((a) => [...a, {
+      name: p.name, description: '', cost: p.cost, qty: p.qty || '1', lock: false, leadTime: '', groups: {},
+      unit: p.unit, serves: p.serves, capacity: '', timeUnit: p.timeUnit, size: '', images: p.images, color: p.color,
+      sourceItemId: p.sourceItemId, variantId: p.variantId,
+    }]);
     this.selectedAddon.set(this.addons().length - 1);
     this.scheduleSave();
   }
@@ -1604,7 +1636,12 @@ export class ItemEditComponent {
                 })),
               packages_meta: this.packagesMeta(),
             }
-          : {}),
+          // A bundle (and any mode whose parts aren't package rows) has NO packages but still
+          // needs its sell-mode persisted — else soldAs is lost and the item reopens as 'single'
+          // and the bundle cart never auto-includes (pV2-ADDONS-02). Write packages_meta alone.
+          : this.packagesMeta().soldAs
+            ? { packages_meta: this.packagesMeta() }
+            : {}),
         // pV2-ADDONS-01 — the add-on group config (label + presentation + selection), so
         // the buyer quick-view renders add-ons with the supplier's wording.
         ...(this.addons().some((a) => a.name.trim() !== '') ? { addons_meta: this.addonsMeta() } : {}),
@@ -1665,7 +1702,9 @@ export class ItemEditComponent {
     } catch (e) {
       // A unique-name clash (items_org_name_uidx) is a user-actionable case, not a
       // generic failure — name it so they can rename instead of retrying blindly.
-      const dup = /items_org_name_uidx|duplicate key/i.test(`${errorDetail(e)} ${JSON.stringify(e ?? '')}`);
+      const err = e as { status?: number; error?: { error?: string } } | null;
+      const dup = err?.status === 409 && err?.error?.error === 'name_taken'
+        || /items_org_name_uidx|duplicate key|name_taken/i.test(`${errorDetail(e)} ${JSON.stringify(e ?? '')}`);
       this.toast.add(dup
         ? { severity: 'warn', summary: 'That name is already taken', detail: `You already have an item called “${f.name.trim()}”. Give this one a different name to save.`, life: 6000 }
         : { severity: 'error', summary: "Couldn't save — please try again.", detail: errorDetail(e), life: 5000 });
@@ -1766,6 +1805,8 @@ export class ItemEditComponent {
         size: p.size || null,
         color: p.color || null,
         images: p.images,
+        sourceItemId: p.sourceItemId || null,
+        variantId: p.variantId || null,
       }));
   }
 
@@ -1808,6 +1849,8 @@ export class ItemEditComponent {
       size: v.attributes?.size ?? '',
       images: Array.isArray(v.images) ? v.images : [],
       color: v.attributes?.color ?? '',
+      sourceItemId: v.attributes?.source_item_id ?? undefined,
+      variantId: v.attributes?.variant_id ?? undefined,
     };
   }
 

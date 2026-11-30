@@ -6,7 +6,7 @@
 // earlier category-driven curation: it was a hardcoded name-matched placeholder with a
 // deferred "move to category meta" debt, and the filtering wasn't worth its fragility.
 
-export type SellModeCode = 'single' | 'tiers' | 'sizes' | 'spaces' | 'custom' | 'volume' | 'levels';
+export type SellModeCode = 'single' | 'tiers' | 'sizes' | 'spaces' | 'custom' | 'volume' | 'levels' | 'bundle';
 
 export interface SellModeDef {
   code: SellModeCode;
@@ -23,11 +23,12 @@ export const SELL_MODES: Record<SellModeCode, SellModeDef> = {
   custom: { code: 'custom', label: 'Custom options', hint: 'Build your own list' },
   volume: { code: 'volume', label: 'Volume Pricing', hint: 'One price + bulk discount; pick a colour/size' },
   levels: { code: 'levels', label: 'Option Levels', hint: 'Nest options on a base — pick each; price adds up' },
+  bundle: { code: 'bundle', label: 'Bundle', hint: 'A base plus its parts, sold as one — authored in a grid' },
 };
 
 /** Every sell mode, in display order (the "How is this sold?" grid). Offered on every
  *  item regardless of category — the supplier picks the one that fits. */
-export const ALL_SELL_MODES: SellModeCode[] = ['single', 'volume', 'tiers', 'sizes', 'levels', 'spaces', 'custom'];
+export const ALL_SELL_MODES: SellModeCode[] = ['single', 'volume', 'tiers', 'sizes', 'levels', 'spaces', 'bundle', 'custom'];
 
 /** A starter row for a mode — name + an optional default chip colour. */
 export interface SellModeRow { name: string; color?: string; }
@@ -61,6 +62,12 @@ export function sellModeSeed(code: SellModeCode): SellModeSeed {
       return { meta: { label: 'Option', presentation: 'buttons', select: 'one' }, rows: [], rowUnit: '' };
     case 'custom':
       return { meta: { label: 'Option', presentation: 'buttons', select: 'one' }, rows: [], rowUnit: '' };
+    case 'bundle':
+      // A bundle is this item (the base) + its PARTS, authored as add-on child rows
+      // in the Add Ons grid (count → Ballpark, time → cart; £0 part = "Included").
+      // No package-level options — the item itself is the one offering; applySellMode
+      // flips the add-ons presentation to the picklist grid so parts are authored there.
+      return { meta: { label: 'Package', presentation: 'buttons', select: 'one' }, rows: [], rowUnit: '' };
     case 'single':
     default:
       return { meta: { label: 'Package', presentation: 'buttons', select: 'one' }, rows: [], rowUnit: '' };

@@ -128,6 +128,12 @@ const ChildRowSchema = z.object({
   size: z.string().max(80).nullish(),
   color: z.string().max(20).nullish(),
   images: z.array(z.object({ url: z.string() }).passthrough()).nullish(),
+  // pV2-ADDONS-BUNDLE-REF-01 — a bundle PART can reference the catalogue item (+ a specific
+  // variant) it was curated from, so the part stays linked to its source (for the colour
+  // cascade + price provenance). Snapshot of name/cost still rides the row above; these are
+  // the back-links, stored in the child's attributes (no column).
+  sourceItemId: z.string().uuid().nullish(),
+  variantId: z.string().uuid().nullish(),
 });
 const ItemVariantsSchema = z.object({ variants: z.array(ChildRowSchema) }).strip();
 const ItemAddonsSchema = z.object({ addons: z.array(ChildRowSchema) }).strip();
@@ -202,7 +208,7 @@ router.post('/', async (req, res, next) => {
       defaultStatus: 'draft',
     });
     res.status(201).json(item);
-  } catch (err) { next(err); }
+  } catch (err) { itemSaveError(err, res, next); }
 });
 
 router.put('/:id', async (req, res, next) => {
@@ -219,8 +225,19 @@ router.put('/:id', async (req, res, next) => {
     // Shared edit policy (approved-lock vs re-enter draft/pending) in one place.
     const item = await ItemService.applyEdit(existing, parsed.data, { defaultStatus: 'draft' });
     res.json(item);
-  } catch (err) { next(err); }
+  } catch (err) { itemSaveError(err, res, next); }
 });
+
+/** Map a duplicate top-level-name violation (items_org_name_uidx) to a clean 409 the client
+ *  can name ("That name is already taken"), instead of a generic 500. Any other error passes
+ *  through to the global handler. */
+function itemSaveError(err, res, next) {
+  const idx = `${err?.constraint || ''} ${err?.detail || ''}`;
+  if (err?.code === '23505' && /items_org_name_uidx/.test(idx)) {
+    return res.status(409).json({ error: 'name_taken' });
+  }
+  return next(err);
+}
 
 /** Resolve the caller's OWN, non-deleted item, else send 404 and return null.
  *  Cross-org ids 404 (not 403) — no existence oracle (ENGINEERING Rule 10). */

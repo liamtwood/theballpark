@@ -29,6 +29,10 @@ export interface ChildRow {
   size: string;       // the size label when unit = size
   images: GalleryImage[];
   color: string;      // chip button colour (--vc); '' = theme accent
+  // pV2-ADDONS-BUNDLE-REF-01 — a bundle part curated FROM a catalogue item keeps a back-link
+  // to that item (+ the specific variant, if one was picked). Undefined for a hand-typed part.
+  sourceItemId?: string;
+  variantId?: string;
 }
 
 /** pV2-STORE-VARIANT-CHILDREN-01 / pV2-ADDONS-01 — the shared chips + per-row form editor,

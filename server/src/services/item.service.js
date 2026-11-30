@@ -546,6 +546,10 @@ async function saveChildren(orgId, itemId, children, type = 'variant') {
         // pV2-ADDONS-02 — a bundle part's default qty + per-part lock (buyer can't change qty).
         ...(v.qty != null && v.qty !== '' ? { qty: Number(v.qty) } : {}),
         ...(v.lock ? { lock: true } : {}),
+        // pV2-ADDONS-BUNDLE-REF-01 — back-links to the catalogue item/variant this part was
+        // curated from (null for a hand-typed part); power the colour cascade + provenance.
+        ...(v.sourceItemId ? { source_item_id: String(v.sourceItemId) } : {}),
+        ...(v.variantId ? { variant_id: String(v.variantId) } : {}),
         ...groups,
       });
       const imgs = JSON.stringify(Array.isArray(v.images) ? v.images : []);

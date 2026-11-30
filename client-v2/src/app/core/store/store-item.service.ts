@@ -19,7 +19,8 @@ export interface VariantRow {
   time_unit?: string | null;
   lead_time_days?: number | string | null; // per-part lead time (pV2-ADDONS-02 Details)
   attributes:
-    | ({ color?: string | null; capacity?: number | null; size?: string | null; qty?: number | string | null; lock?: boolean | null }
+    | ({ color?: string | null; capacity?: number | null; size?: string | null; qty?: number | string | null; lock?: boolean | null;
+         source_item_id?: string | null; variant_id?: string | null }
         & Partial<Record<'measurements' | 'materials' | 'style' | 'features' | 'specifications', { label: string; value: string }[]>>)
     | null;
   images: GalleryImage[] | null;
@@ -40,6 +41,9 @@ export interface VariantInput {
   size?: string | null;
   color?: string | null;
   images?: GalleryImage[];
+  // pV2-ADDONS-BUNDLE-REF-01 — back-links when the part was curated from a catalogue item.
+  sourceItemId?: string | null;
+  variantId?: string | null;
 }
 
 /** The editable item row (pV2-STORE-01) — the full item as the editor sees it. */
