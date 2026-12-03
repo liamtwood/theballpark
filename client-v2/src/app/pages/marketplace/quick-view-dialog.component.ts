@@ -189,12 +189,19 @@ type Pane = 'item' | 'supplier';
                   @if (it.installDescription) {
                     <hr class="bp-qv2__rule" />
                     <div>
-                      <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services</span>
-                      <label class="mt-2 flex cursor-pointer items-start gap-2.5">
-                        <input type="checkbox" class="bp-check mt-0.5 shrink-0" [checked]="installOptIn()"
-                               (change)="installOptIn.set(!installOptIn())" aria-label="Add the optional service" />
-                        <span class="bp-md bp-body-small text-secondary" [innerHTML]="it.installDescription | md"></span>
-                      </label>
+                      @if ((it.installCost ?? 0) > 0) {
+                        <!-- Priced install → an OPT-IN extra (adds a cart line). -->
+                        <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services</span>
+                        <label class="mt-2 flex cursor-pointer items-start gap-2.5">
+                          <input type="checkbox" class="bp-check mt-0.5 shrink-0" [checked]="installOptIn()"
+                                 (change)="installOptIn.set(!installOptIn())" aria-label="Add the optional service" />
+                          <span class="bp-md bp-body-small text-secondary" [innerHTML]="it.installDescription | md"></span>
+                        </label>
+                      } @else {
+                        <!-- Free install (cost 0) → it's INCLUDED, not an opt-in (Liam 2026-12-01). -->
+                        <span class="bp-qv-spec__label"><lucide-icon name="check" [size]="13" /> Included services</span>
+                        <div class="mt-2 bp-md bp-body-small text-secondary" [innerHTML]="it.installDescription | md"></div>
+                      }
                     </div>
                   }
                   <!-- Standing base price hides whenever the item has a variant picker
@@ -209,7 +216,6 @@ type Pane = 'item' | 'supplier';
                        the picker shows no price here. A separator precedes it only when shown,
                        so an add-on-only item never gets a stray divider. -->
                   @if (hasVariantDims()) {
-                    <hr class="bp-qv2__rule" />
                     <app-item-variant-picker [attributes]="it.attributes ?? null" [variants]="variantChildren()" [basePrice]="it.basePrice"
                                              [showPrice]="false" [initialSelection]="preselectVariant()"
                                              (selectionChange)="chosenCombo.set($event)" (imageChange)="onVariantImage($event)" />
@@ -220,20 +226,20 @@ type Pane = 'item' | 'supplier';
                        item's addons_meta for the group label/presentation. -->
                   <!-- The item cart = the add-on picker ONLY (pV2-ADDONS-02): the dropdown + its
                        extras list + total. Self-contained; the parent is added by the footer CTA. -->
-                  @if (addonChildren().length) {
+                  @if (hasCart()) {
                     <hr class="bp-qv2__rule" />
-                    <!-- Variant + add-ons (Liam 2026-11-30): the add-ons attach to — and price
+                    <!-- Variant + cart (Liam 2026-11-30): the parts/add-ons attach to — and price
                          off — the chosen config, so they stay LOCKED until a configuration is
-                         picked. No blind add-on onto an unresolved base. Add-on-only items
-                         (no variant dims) show the picker straight away (needsSelection false). -->
+                         picked. No blind add onto an unresolved base. Items with no variant dims
+                         show the cart straight away (needsSelection false). -->
                     @if (needsSelection()) {
                       <p class="bp-body-small flex items-center gap-1.5 text-secondary">
                         <lucide-icon name="lock" [size]="14" class="shrink-0 text-muted" />
                         Choose a configuration above to add extras.
                       </p>
                     } @else {
-                      <app-addon-multipicker [addons]="addonChildren()" [label]="addonLabel()"
-                                             [initial]="initialExtras()" [autoInclude]="isBundle()"
+                      <app-addon-multipicker [addons]="addonChildren()" [spaces]="spaceChildren()" [bundleParts]="bundleChildren()" [label]="addonLabel()" [spacesLabel]="spacesLabel()"
+                                             [initial]="initialExtras()"
                                              [parentLine]="parentCartLine()" [parentQty]="qty()" (parentQtyChange)="qty.set($event)"
                                              [installCost]="it.installCost ?? null" [installUnit]="it.installUnit ?? null" [installOn]="installOptIn()"
                                              (imageChange)="onVariantImage($event)" />
@@ -265,12 +271,6 @@ type Pane = 'item' | 'supplier';
                     <hr class="bp-qv2__rule" />
                     <app-collection-strip [strip]="col" icon="layers" (open)="onOpenItem($event)" />
                   }
-
-                  <p class="bp-caption text-secondary">
-                    Specs are indicative and confirmed by the supplier when you message them. Ballpark estimates
-                    are indicative and subject to supplier confirmation, final scope, availability, delivery
-                    requirements and VAT.
-                  </p>
                 </div>
               </div>
             </section>
@@ -299,7 +299,10 @@ type Pane = 'item' | 'supplier';
             <!-- Edit pencil — ONLY in a management surface (My Shop / Approvals), never on
                  the read-only Marketplace browse. Gated by canManage so an admin peeking at
                  a live item from the browse can't jump to the editor (Liam 2026-10-28). -->
-            <a [routerLink]="link" class="bp-btn--secondary" (click)="close.emit()">
+            <!-- BE-00150 — do NOT close() on Edit: that would clear the host's ?qv before
+                 navigating, so Back wouldn't reopen the Quick View. Let the navigation unmount
+                 the dialog; the URL (?qv=<id>) survives, and Back re-derives it. -->
+            <a [routerLink]="link" class="bp-btn--secondary">
               <lucide-icon name="square-pen" [size]="15" /> Edit
             </a>
           }
@@ -313,9 +316,9 @@ type Pane = 'item' | 'supplier';
               <lucide-icon name="octagon-x" [size]="15" /> Reject
             </button>
           }
-          @if (showAdd() && !addonChildren().length) {
-            <!-- Footer Qty only for items with NO add-on cart; when there ARE add-ons the parent's
-                 qty stepper lives in the cart's parent row instead (pV2-ADDONS-02, Liam 2026-11-28). -->
+          @if (showAdd() && !hasCart()) {
+            <!-- Footer Qty only for items with NO item-cart; when there ARE parts/add-ons the
+                 parent's qty stepper lives in the cart's parent row instead (Liam 2026-11-28). -->
             <div class="flex items-center gap-1.5">
               <span class="bp-field-label">Qty</span>
               <button type="button" class="bp-qty-step" aria-label="Decrease quantity" (click)="stepQty(-1)"><lucide-icon name="minus" [size]="13" /></button>
@@ -325,7 +328,7 @@ type Pane = 'item' | 'supplier';
             </div>
           }
           <button type="button" class="bp-btn--secondary" (click)="close.emit()">Close</button>
-          @if (editLineId() && addonChildren().length) {
+          @if (editLineId() && hasCart()) {
             <!-- pV2-ADDONS-02 full edit — reconcile the in-project bundle to the picker's
                  current set (add / remove / qty). Shown only when editing a project line. -->
             <button type="button" class="bp-btn--primary" (click)="emitUpdate()">Update ballpark</button>
@@ -397,11 +400,15 @@ type Pane = 'item' | 'supplier';
         display: flex;
         flex-direction: column;
         gap: 1rem;
-        /* Caps to the image column's height (set inline as --qv-side-max) so the
-           image shows in full and the detail scrolls beside it; 66vh fallback.
-           A CSS var (not an inline max-height) so the <720px rule below can drop
-           the cap — an inline max-height would beat the media query. */
-        max-height: var(--qv-side-max, 66vh);
+        /* Target the image column's height (set inline as --qv-side-max, floored taller
+           in TS) so the image shows in full and the detail scrolls beside it — but never
+           taller than 82vh so it can't overflow the screen. 78vh fallback before measure.
+           A CSS var (not an inline max-height) so the <720px rule below can drop the cap. */
+        /* Caps to the image column's height (set inline as --qv-side-max = the image height)
+           so the dialog is confined to the image vertically and never grows when a package is
+           picked — the extra content scrolls INSIDE the pane. 82vh ceiling so it can't overflow
+           the screen; 78vh fallback before measure (Liam 2026-12-01). */
+        max-height: min(var(--qv-side-max, 78vh), 82vh);
         overflow-y: auto;
         padding-right: 6px;
       }
@@ -481,7 +488,7 @@ type Pane = 'item' | 'supplier';
          (no internal scroll; the whole dialog scrolls instead). */
       @media (max-width: 720px) {
         .bp-qv2 { grid-template-columns: 1fr; gap: 1.25rem; }
-        .bp-qv2__side { max-height: none; overflow: visible; padding-right: 0; }
+        .bp-qv2__side { height: auto; max-height: none; overflow: visible; padding-right: 0; }
       }
     `,
   ],
@@ -567,7 +574,7 @@ export class QuickViewDialogComponent {
    *  catalogue id are sellable lines (pV2-ADDONS-02). */
   private pickedExtras(): { itemId: string; quantity: number }[] {
     return (this.addonPicker()?.extras() ?? [])
-      .filter((x) => !!x.id)
+      .filter((x) => !!x.id && x.qty > 0) // a bundle part dialled to 0 is skipped — not a line
       .map((x) => ({ itemId: x.id as string, quantity: x.qty }));
   }
 
@@ -657,32 +664,49 @@ export class QuickViewDialogComponent {
    *  qty stepper drives `qty` (pV2-ADDONS-02). Null when the item has no add-on options. */
   protected readonly parentCartLine = computed<{ name: string; cost: number; unit: string | null; timeUnit: string | null; serves: number | null } | null>(() => {
     const it = this.displayItem();
-    if (!it || !this.addonChildren().length) return null;
+    if (!it || !this.hasCart()) return null;
+    // pV2-STORE-SPACES-01 — a spaces/venue item never surfaces its own price here: the rooms
+    // (+ extras) ARE the cart, so the parent venue is never a cart line (Liam 2026-12-01).
+    if (this.spaceChildren().length > 0) return null;
     const label = this.chosenLabel();
-    return { name: label ? `${it.name} — ${label}` : it.name, cost: this.parentUnit(), unit: it.unit ?? null, timeUnit: it.timeUnit ?? null, serves: it.serves ?? null };
+    // For a package/tier item the per-unit basis (e.g. per_guest) lives on the TIERS, not the
+    // parent — so fall back to the variant children's unit when the item itself has none. This
+    // lets a locked per-guest extra scale with the headcount on packages, exactly like bundles
+    // (shared addon-multipicker; Liam 2026-12-03).
+    const unit = it.unit ?? this.variantChildren().find((v) => v.unit)?.unit ?? null;
+    return { name: label ? `${it.name} — ${label}` : it.name, cost: this.parentUnit(), unit, timeUnit: it.timeUnit ?? null, serves: it.serves ?? null };
   });
   /** The CTA figure — the BUNDLE total (parent + add-ons) for an add-on item, else the plain
    *  parent total. So "Add to ballpark · £2,290" matches the cart (pV2-ADDONS-02). */
   protected readonly ctaDisplayTotal = computed<number | null>(() => {
     const base = this.ctaTotal();
-    if (!this.addonChildren().length) return base;
+    if (!this.hasCart()) return base;
     const extras = (this.addonPicker()?.extras() ?? []).reduce((s, x) => s + x.cost * x.qty, 0);
     return (base ?? 0) + extras;
   });
   /** The add-on group's label from the item's addons_meta (falls back to "Add-on"). */
   protected readonly addonLabel = computed<string>(() => {
     const meta = (this.displayItem()?.attributes as Record<string, unknown> | null)?.['addons_meta'] as { label?: unknown } | undefined;
-    return typeof meta?.label === 'string' && meta.label.trim() ? meta.label.trim() : 'Add-on';
+    return typeof meta?.label === 'string' && meta.label.trim() ? meta.label.trim() : 'Extra';
   });
-  /** pV2-ADDONS-02 — BUNDLE sell-mode: its add-ons are PARTS that come with it, so the cart
-   *  auto-includes them (vs optional picks). Read from the item's stored packages_meta.soldAs. */
-  protected readonly isBundle = computed<boolean>(() => {
-    const meta = (this.displayItem()?.attributes as Record<string, unknown> | null)?.['packages_meta'] as { soldAs?: unknown } | undefined;
-    return meta?.soldAs === 'bundle';
+  /** pV2-STORE-SPACES-01 — the spaces/rooms group label (packages_meta.label, where
+   *  soldAs='spaces' lives). Drives the Spaces picklist, separate from Add-ons. */
+  protected readonly spacesLabel = computed<string>(() => {
+    const meta = (this.displayItem()?.attributes as Record<string, unknown> | null)?.['packages_meta'] as { label?: unknown } | undefined;
+    return typeof meta?.label === 'string' && meta.label.trim() ? meta.label.trim() : 'Space';
   });
   // pV2 child-item unification — the ONE `children` list, split by type for display.
   protected readonly variantChildren = computed(() => childrenOfType(this.displayItem()?.children, 'variant'));
   protected readonly addonChildren = computed(() => childrenOfType(this.displayItem()?.children, 'addon'));
+  /** pV2-STORE-BUNDLE-01 — BUNDLE PARTS (type='bundle'): inclusions that auto-seed the cart. */
+  protected readonly bundleChildren = computed(() => childrenOfType(this.displayItem()?.children, 'bundle'));
+  /** pV2-STORE-SPACES-01 — SPACES/ROOMS (type='space'): a multi-pick cart group. For now they
+   *  ride the add-on picker (same behavior); the distinct type lets them split into their own
+   *  labelled group later with no data change. */
+  protected readonly spaceChildren = computed(() => childrenOfType(this.displayItem()?.children, 'space'));
+  /** The item has an item-cart = it carries bundle parts and/or optional add-ons and/or spaces.
+   *  Drives the cart block, the parent cart row, and the footer qty placement. */
+  protected readonly hasCart = computed(() => this.addonChildren().length > 0 || this.bundleChildren().length > 0 || this.spaceChildren().length > 0);
 
   // ── Item image carousel (pV2-STORE-IMAGE-VARIANTS-01) ─────────────────────────
   /** The item's full gallery (cover first) + each variant option's image, deduped —
@@ -696,7 +720,10 @@ export class QuickViewDialogComponent {
     const m = variantMatrixFor((it?.attributes as Record<string, unknown> | null) ?? null, this.variantChildren());
     // pV2-ADDONS-01 — add-on covers too, so picking an add-on can jump the hero (same as a variant).
     const am = variantMatrixFor(null, this.addonChildren());
-    const imgs = [...gallery, ...allVariantImages(m), ...allVariantImages(am)].filter((u): u is string => !!u);
+    // pV2-STORE-BUNDLE-01 — bundle-part covers too (a bundle mixes a lifestyle render + part shots).
+    const bm = variantMatrixFor(null, this.bundleChildren());
+    const sm = variantMatrixFor(null, this.spaceChildren());
+    const imgs = [...gallery, ...allVariantImages(m), ...allVariantImages(am), ...allVariantImages(bm), ...allVariantImages(sm)].filter((u): u is string => !!u);
     return [...new Set(imgs)];
   });
   /** The selected image index into imageList() (hero + thumbnail gallery). */
@@ -733,8 +760,11 @@ export class QuickViewDialogComponent {
    *  floor) so the image shows in full and the detail scrolls beside it. */
   private readonly imgColH = signal(0);
   protected readonly sideMaxH = computed(() => {
-    const h = this.imgColH();
-    return h ? Math.max(h, 440) : null;
+    // The detail column caps to the IMAGE column's height exactly, so the dialog is CONFINED
+    // to the image vertically — it never grows when a package is picked (the extra content
+    // scrolls inside the pane instead). CSS caps it at 82vh so it can't overflow the screen
+    // (Liam 2026-12-01). No artificial floor — a short image → a short, tidy dialog.
+    return this.imgColH() || null;
   });
   /** Track height follows the ACTIVE pane (so a short pane leaves no whitespace and a
    *  tall one scrolls the dialog body); during a drag it's the taller of the two so the
