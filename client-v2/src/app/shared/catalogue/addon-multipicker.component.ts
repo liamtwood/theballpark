@@ -107,9 +107,9 @@ export interface AddedAddon {
               <div class="bp-addon-pick__item">
                 <span class="bp-addon-pick__nameblock">
                   <span class="bp-addon-pick__name">{{ x.name }}</span>
-                  <!-- Show the per-unit rate when the part is priced (so an open bundle reads
-                       "£95 each"); a £0 inclusion under a fixed package price shows no rate. -->
-                  @if (x.cost) {
+                  <!-- Show the per-unit rate only when the part carries its own price — i.e. it is
+                       NOT folded into a priced parent (and isn't a £0 inclusion) (Liam 2026-12-03). -->
+                  @if (x.cost && !folded(x)) {
                     <span class="bp-addon-pick__rate">{{ x.cost | currency: 'GBP' : 'symbol' : '1.0-0' }} {{ unitOf(x) }}</span>
                   }
                 </span>
@@ -122,9 +122,9 @@ export interface AddedAddon {
                   <app-qty-input class="bp-addon-pick__qty" [value]="x.qty" [min]="x.included ? 0 : 1" [label]="x.name" (qtyCommit)="setQty(ln.i, $event)" />
                 }
                 <span class="bp-addon-pick__qtyunit">{{ qtyUnit(x) }}</span>
-                <!-- A £0 inclusion shows no price — the lock/included marker already says so (Liam 2026-12-03).
-                     Per-line totals are lighter than the headline Total (Liam 2026-12-03). -->
-                <span class="bp-addon-pick__price bp-addon-pick__price--item">@if (x.cost * x.qty) { {{ x.cost * x.qty | currency: 'GBP' : 'symbol' : '1.0-0' }} }</span>
+                <!-- A part folds into the set price (no price shown) when the parent is priced; a £0
+                     inclusion likewise. Per-line totals are lighter than the headline Total (Liam 2026-12-03). -->
+                <span class="bp-addon-pick__price bp-addon-pick__price--item">@if (x.cost * x.qty && !folded(x)) { {{ x.cost * x.qty | currency: 'GBP' : 'symbol' : '1.0-0' }} }</span>
                 @if (x.included) {
                   <!-- No padlock for the shopper — the fixed qty / "set to 0 to skip" already reads
                        as included; the lock marker was authoring noise (Liam 2026-12-03). -->
@@ -349,8 +349,13 @@ export class AddonMultipickerComponent {
   protected readonly total = computed(() => {
     const p = this.parentLine();
     const parentCost = p ? p.cost * this.parentQty() : 0;
-    return parentCost + this.added().reduce((s, x) => s + x.cost * x.qty, 0) + this.installAmount();
+    return parentCost + this.added().reduce((s, x) => s + (this.folded(x) ? 0 : x.cost * x.qty), 0) + this.installAmount();
   });
+  /** A bundle's price is the PARENT's price if it has one, else the sum of its children (Liam
+   *  2026-12-03). So an INCLUDED bundle part folds into the set price — no price shown, £0 to the
+   *  total — ONLY when the parent is priced; with no parent price the parts' prices show and sum.
+   *  Lock is irrelevant here (it only fixes qty). Optional EXTRAS (included=false) always count. */
+  protected folded(x: AddedAddon): boolean { return !!x.included && (this.parentLine()?.cost ?? 0) > 0; }
 
   /** Is the install row showing? Opted in AND the item has an install fee. */
   protected readonly installActive = computed(() => this.installOn() && (this.installCost() ?? 0) > 0);

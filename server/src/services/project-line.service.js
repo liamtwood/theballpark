@@ -193,7 +193,7 @@ function quoteLineJoin(overlayFrom) {
                    'attributes', ch.attributes, 'images', ch.images, 'type', ch.type
                  ) ORDER BY ch.sort_order NULLS LAST, ch.created_at), '[]'::json)
             FROM items ch WHERE ch.parent_item_id = pi0.item_id
-              AND ch.type IN ('variant', 'addon') AND ch.deleted_at IS NULL) AS children,
+              AND ch.type IN ('variant', 'addon', 'space') AND ch.deleted_at IS NULL) AS children,
          i.install_cost AS i_install_cost, i.install_description AS i_install_description,
          i.install_unit AS i_install_unit, i.serves AS i_serves, i.time_unit AS time_unit,
          -- Catalogue lines: the item owner. Custom lines: the supplier asked to
@@ -555,7 +555,7 @@ async function listBallparkTotals(orgId) {
  *  one is revived. `kind` tags the line ('addon' for an extra, null for a normal add).
  *  Returns the row id, or null if the item isn't RLS-visible. Assumes an OPEN
  *  transaction (`client`) and an already-validated project (`proj` = its row). */
-async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, quantity, kind, parentId = null }) {
+async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, quantity, kind, parentId = null, priceOverride = null }) {
   const variantJson = normaliseVariant(variant);
 
   // Existing clone for this (project, item)? Lock it. Live → reuse (idempotent
@@ -579,6 +579,9 @@ async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, 
   );
   if (!snap.rows.length) return null;
   const s = snap.rows[0];
+  // pV2-STORE-BUNDLE-PRICING — a folded bundle part lands at £0 (priceOverride), so a priced
+  // bundle isn't double-counted; else the catalogue snapshot price (Liam 2026-12-03).
+  const basePrice = priceOverride != null ? priceOverride : s.base_price;
   const qty = quantity != null && quantity >= 1 ? Math.floor(quantity)
     : defaultQuantity(s.unit, s.serves, proj);
   const pcid = await resolveProjectCategory(client, projectId, s.category_id);
@@ -596,7 +599,7 @@ async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, 
          install_description = $9, install_cost = $10, install_unit = $11,
          image_url = $12, variant = $13::jsonb, quantity = $14, updated_at = NOW()
         WHERE id = $1 RETURNING id`,
-      [dead.id, pcid, s.name, s.description, attrs, s.unit, s.currency, s.base_price,
+      [dead.id, pcid, s.name, s.description, attrs, s.unit, s.currency, basePrice,
        s.install_description, s.install_cost, s.install_unit, image, variantJson || '{}', qty, kind, parentId]
     );
     rowId = up.rows[0].id;
@@ -609,7 +612,7 @@ async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, 
        VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,'active',$17,$18)
        RETURNING id`,
       [orgId, projectId, pcid, itemId, s.name, s.description, attrs,
-       qty, s.unit, s.currency, s.base_price, variantJson || '{}',
+       qty, s.unit, s.currency, basePrice, variantJson || '{}',
        s.install_description, s.install_cost, s.install_unit, image, kind, parentId]
     );
     rowId = ins.rows[0].id;
@@ -678,10 +681,23 @@ async function addItem(orgId, projectId, itemId, variant = null, quantity = null
     // parent line (parent_id = the parent row). The bundle stays one unit: it sums in the
     // estimate (which now includes kind='addon' children), cascade-removes with the parent,
     // and outreach sends the single parent item. Variant resolution is parent-only.
-    for (const ex of extras ?? []) {
+    // pV2-STORE-BUNDLE-PRICING — the bundle's price is the PARENT's when it has one, else the sum of
+    // its PARTS (Liam 2026-12-03). So fold each part (a type='bundle' source item) to £0 when the
+    // parent is priced, so the quote isn't double-counted; optional add-ons (type='addon') always count.
+    const exList = extras ?? [];
+    const parentBase = Number((await client.query(`SELECT base_price FROM items WHERE id = $1`, [itemId])).rows[0]?.base_price) || 0;
+    const parentPriced = parentBase > 0;
+    const exTypes = new Map();
+    if (parentPriced && exList.length) {
+      const tr = await client.query(`SELECT id, type FROM items WHERE id = ANY($1::uuid[])`, [exList.map((e) => e.itemId)]);
+      for (const row of tr.rows) exTypes.set(row.id, row.type);
+    }
+    for (const ex of exList) {
+      const foldPart = parentPriced && exTypes.get(ex.itemId) === 'bundle';
       await cloneItemLine(client, {
         orgId, projectId, proj: proj.rows[0], itemId: ex.itemId,
         variant: null, quantity: ex.quantity ?? null, kind: 'addon', parentId: parentRowId,
+        priceOverride: foldPart ? 0 : null,
       });
     }
     return lineById(client, parentRowId);
@@ -704,7 +720,7 @@ async function setLineExtras(orgId, projectId, lineId, extras, quantity = null, 
     if (!proj.rows.length) return null;
     // The parent line must exist, be live, and be top-level (parent_id IS NULL).
     const parent = await client.query(
-      `SELECT id FROM project_items
+      `SELECT id, base_price FROM project_items
         WHERE id = $1 AND project_id = $2 AND deleted_at IS NULL AND parent_id IS NULL
         FOR UPDATE`,
       [lineId, projectId]
@@ -737,6 +753,14 @@ async function setLineExtras(orgId, projectId, lineId, extras, quantity = null, 
     );
     const byItem = new Map(current.rows.map((r) => [r.item_id, r]));
     const desired = new Map((extras ?? []).map((e) => [e.itemId, e.quantity ?? null]));
+    // pV2-STORE-BUNDLE-PRICING — fold parts (type='bundle') to £0 when the parent is priced, so the
+    // edited bundle matches the preview + add path (Liam 2026-12-03). Add-ons (type='addon') count.
+    const parentPriced = Number(parent.rows[0].base_price) > 0;
+    const itemTypes = new Map();
+    if (parentPriced && desired.size) {
+      const tr = await client.query(`SELECT id, type FROM items WHERE id = ANY($1::uuid[])`, [[...desired.keys()]]);
+      for (const row of tr.rows) itemTypes.set(row.id, row.type);
+    }
 
     // Remove the dropped (soft-delete).
     for (const row of current.rows) {
@@ -753,6 +777,7 @@ async function setLineExtras(orgId, projectId, lineId, extras, quantity = null, 
         await cloneItemLine(client, {
           orgId, projectId, proj: proj.rows[0], itemId,
           variant: null, quantity: qty, kind: 'addon', parentId: lineId,
+          priceOverride: (parentPriced && itemTypes.get(itemId) === 'bundle') ? 0 : null,
         });
       } else if (qty != null && qty >= 1 && Math.floor(qty) !== Number(have.quantity)) {
         await client.query(
