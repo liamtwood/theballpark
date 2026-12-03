@@ -1,5 +1,5 @@
 import {
-  ChangeDetectionStrategy, Component, computed, inject, resource, signal, WritableSignal,
+  ChangeDetectionStrategy, Component, computed, effect, inject, resource, signal, WritableSignal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { LucideAngularModule } from 'lucide-angular';
@@ -36,7 +36,7 @@ import { CustomizeDialogComponent } from '../projects/customize-dialog.component
 import { estimateTotal } from '../projects/estimate-total.util';
 import { DecimalPipe } from '@angular/common';
 import { VariantMatrix, normalizeVariants, variantMatrixFor } from '../../shared/catalogue/variants.util';
-import { SellModeCode, SellModeDef, SELL_MODES, ALL_SELL_MODES, sellModeSeed } from './sell-modes';
+import { SellModeCode, ALL_SELL_MODES, sellModeSeed } from './sell-modes';
 
 interface ItemForm {
   name: string;
@@ -112,13 +112,13 @@ const WHATS_HOT = "What's Hot";
              pill on the SAME line (Liam 2026-11-24); tight above (hero) and below (content). -->
         <div class="relative -mt-2 mb-2 flex items-center justify-center">
           <div class="bp-projnav" role="tablist" aria-label="Item editor sections">
-            @for (t of TABS; track t.key) {
+            @for (t of visibleTabs(); track t.key) {
               <button type="button" role="tab" class="bp-projnav-opt"
                       [class.bp-projnav-opt--active]="tab() === t.key"
                       [attr.aria-selected]="tab() === t.key"
                       (click)="setTab(t.key)">
                 @if (tab() === t.key) { <lucide-icon name="check" [size]="15" /> }
-                <span>{{ t.label }}</span>
+                <span>{{ t.key === 'options' ? pricingTabLabel() : t.label }}</span>
               </button>
             }
           </div>
@@ -145,79 +145,137 @@ const WHATS_HOT = "What's Hot";
                   <app-edit-field label="Product Name" density="page" [editing]="editing()" [value]="form().name" (valueChange)="patch({ name: $event })" />
                   <app-edit-field label="Category" type="select" density="page" [filter]="true" [options]="categoryOptions()" [editing]="editing()" [value]="form().category_id" (valueChange)="onCategory($event)" />
                 </div>
-                <div>
-                  <label class="bp-field-label">Description@if (editing()) {<app-md-help class="ml-1.5 align-middle" />}</label>
-                  <textarea class="bp-store-textarea mt-1" rows="4" [ngModel]="form().description" (ngModelChange)="patch({ description: $event })" [readonly]="!editing()" placeholder="Describe the product…"></textarea>
-                </div>
-              </div>
-            }
-          </div>
 
-          <!-- PHOTOS — directly under Primary Information, single column (Liam 2026-11-24).
-               Verbose "Image Approval Process" aside removed. -->
-          <div class="bp-card bp-edit-section" [class.is-collapsed]="!sectionOpen('images')">
-            <button type="button" class="flex w-full items-center justify-between bp-accordion-toggle" (click)="toggleSection('images')">
-              <h3 class="bp-edit-section-title">Images</h3>
-              <lucide-icon [name]="sectionOpen('images') ? 'chevron-down' : 'chevron-right'" [size]="16" class="text-muted" />
-            </button>
-            @if (sectionOpen('images')) {
-              <!-- Left: main + gallery; right: a multi-image drop zone (Liam 2026-11-24). -->
-              <div class="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,26rem)_1fr]">
-                <div>
-                  <label class="bp-field-label block">Main Image</label>
-                  <div
-                    class="bp-item-banner mt-2"
-                    [class.bp-item-banner--readonly]="!canEditPhotos()"
-                    [attr.role]="canEditPhotos() ? 'button' : null"
-                    [attr.tabindex]="canEditPhotos() ? 0 : null"
-                    (click)="canEditPhotos() && imageDrawer.set(true)"
-                    (keydown.enter)="canEditPhotos() && imageDrawer.set(true)"
-                  >
-                    @if (imageUrl()) {
-                      <img [src]="imageUrl()" alt="" />
-                    } @else {
-                      <span class="bp-caption">{{ canEditPhotos() ? 'Click to upload main image' : 'No image' }}</span>
+                @if (editing()) {
+                <!-- pV2-STORE-SELLMODE-UX-01 — "How is this sold?" sits on the Listing, below the
+                     name and above the description (Liam 2026-12-02): five primaries + a
+                     contextual hint; Package fans to its label-templates; Option Levels and
+                     Volume are advanced "Options". The chosen mode names + fills the pricing tab.
+                     Pure presentation over the sell-mode codes. -->
+                <div class="bp-qv-spec">
+                  <div class="flex items-center gap-1.5">
+                    <span class="bp-qv-spec__label"><lucide-icon name="sparkles" [size]="13" /> How is this sold?</span>
+                    <button type="button" class="bp-sellinfo-btn" (click)="sellHelpOpen.set(!sellHelpOpen())" [attr.aria-expanded]="sellHelpOpen()" aria-label="What do these mean?">
+                      <lucide-icon name="info" [size]="14" />
+                    </button>
+                  </div>
+                  @if (sellHelpOpen()) {
+                    <dl class="bp-sellhelp">
+                      @for (p of sellPrimaries; track p.key) { <dt>{{ p.label }}</dt><dd>{{ p.hint }}</dd> }
+                    </dl>
+                  }
+                  <div class="bp-sellpills mt-2">
+                    @for (p of sellPrimaries; track p.key) {
+                      <button type="button" class="bp-sellpill" [class.bp-sellpill--on]="activePrimary() === p.key" (click)="selectPrimary(p)">
+                        {{ p.label }}@if (p.subs?.length) { <lucide-icon class="bp-sellpill__caret" name="chevron-down" [size]="13" /> }
+                      </button>
                     }
                   </div>
-                  @if (editing() && isApproved()) {
-                    <p class="bp-caption mt-1 text-secondary">Photos are locked on approved items — duplicate to change them.</p>
+                  @if (sellHint()) { <p class="bp-sellhint">{{ sellHint() }}</p> }
+                  @if (activeSubs().length) {
+                    <div class="bp-sellsub">
+                      <span class="bp-sellsub__lead">{{ subLead() }}</span>
+                      @for (s of activeSubs(); track s.label) {
+                        <button type="button" class="bp-sellpill bp-sellpill--sub" [class.bp-sellpill--on]="subActive(s)" (click)="selectSub(s)">{{ s.label }}</button>
+                      }
+                    </div>
                   }
-                  <label class="bp-field-label mt-4 block">Gallery Images</label>
-                  <div class="mt-2">
-                    <app-image-gallery
-                      entityType="item"
-                      [images]="images()"
-                      [primaryUrl]="imageUrl()"
-                      [showSetCover]="false"
-                      [searchSeed]="form().name"
-                      [editable]="canEditPhotos()"
-                      [columns]="4"
-                      [tileAspect]="'1 / 1'"
-                      [maxSlots]="maxImages()"
-                      (imagesChange)="onImagesChange($event)"
-                      (primarySet)="onSetPrimary($event)"
-                    />
+                  <!-- pV2-STORE-SELLMODE-UX-01 — Package styles show their seeded options as
+                       removable pills (prune with ✕); every table mode gets a Configure button
+                       that jumps to the mode's tab to price/photograph (Liam 2026-12-02). -->
+                  @if (activePrimary() === 'package') {
+                    <div class="bp-optpills">
+                      @for (p of packages(); track $index) {
+                        @if (p.name.trim()) {
+                          <span class="bp-optpill">
+                            @if (p.color) { <span class="bp-optpill__sw" [style.background]="p.color"></span> }
+                            {{ p.name }}
+                            <button type="button" class="bp-optpill__x" (click)="removeChild(packages, selectedPackage, $index)" [attr.aria-label]="'Remove ' + p.name"><lucide-icon name="x" [size]="12" /></button>
+                          </span>
+                        }
+                      }
+                      <button type="button" class="bp-sellpill bp-sellpill--sub" (click)="setTab('options')">
+                        <lucide-icon name="sliders-horizontal" [size]="13" /> Configure
+                      </button>
+                    </div>
+                  } @else if (optionsTabActive()) {
+                    <div class="bp-optpills">
+                      <button type="button" class="bp-sellpill bp-sellpill--sub" (click)="setTab('options')">
+                        <lucide-icon name="sliders-horizontal" [size]="13" /> Configure {{ pricingTabLabel() }}
+                      </button>
+                    </div>
+                  }
+                </div>
+
+                <!-- COST — sits directly under "How is this sold?" inside the primary card
+                     (Liam 2026-12-03). Child-priced (Package/Venue) + Volume show a note; the
+                     parent-priced modes (Single / Many Options / Bundle) show the editable
+                     Ballpark Cost + Unit. The mode's own table lives on its Options tab. -->
+                @if (!parentPriced()) {
+                <div class="bp-qv-spec">
+                  <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> Cost</span>
+                  <p class="bp-body-small text-secondary mt-1">No base price — this item is <strong class="text-text">priced per {{ childPriceNoun() }}</strong>. Set each price on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
+                </div>
+                }
+                @if (soldAs() === 'volume') {
+                <div class="bp-qv-spec">
+                  <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> Cost</span>
+                  <p class="bp-body-small text-secondary mt-1">Priced by <strong class="text-text">volume</strong> — set the quantity-break tiers on the <strong class="text-text">Volume pricing</strong> tab.</p>
+                </div>
+                }
+                @if (soldAs() === 'single' || soldAs() === 'levels' || soldAs() === 'bundle') {
+                <div class="bp-qv-spec">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> {{ soldAs() === 'bundle' ? 'Bundle Cost' : 'Cost' }}</span>
+                    @if (isEdit) {
+                      <div class="flex items-center gap-2">
+                        @if (estimateTotal() !== null) {
+                          <span class="bp-body-small tabular-nums text-secondary">Estimate £{{ estimateTotal() | number: '1.0-0' }}</span>
+                        }
+                        <button type="button"
+                                class="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-input)] text-muted transition-colors hover:bg-fill hover:text-[var(--theme-accent)]"
+                                title="Build up the cost from components" aria-label="Open cost build-up" (click)="customizeOpen.set(true)">
+                          <lucide-icon name="layers" [size]="16" />
+                        </button>
+                      </div>
+                    }
+                  </div>
+                  <div class="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div class="flex items-end gap-1">
+                      <app-edit-field class="flex-1" [label]="'Ballpark Cost' + currencySuffix()" type="number" density="page" [editing]="editing()" [value]="form().base_price" (valueChange)="patch({ base_price: $event })" />
+                      @if (estimateTotal() !== null && editing()) {
+                        <button type="button"
+                                class="mb-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-input)] text-muted transition-colors hover:bg-fill hover:text-[var(--theme-accent)]"
+                                title="Use the estimate as the Ballpark Cost" aria-label="Use the estimate as the Ballpark Cost" (click)="useEstimate()">
+                          <lucide-icon name="layers-plus" [size]="16" />
+                        </button>
+                      }
+                    </div>
+                    <app-edit-field label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="patch({ unit: $event })" />
+                    <!-- 3rd column — the unit-driven field: Serves (platter) / Time unit (time)
+                         / Size (size). Exactly one, or none for each/per_guest. -->
+                    @switch (form().unit) {
+                      @case ('platter') {
+                        <app-edit-field label="Serves (guests per unit)" type="number" density="page" [editing]="editing()" [value]="form().serves" (valueChange)="patch({ serves: $event })" />
+                      }
+                      @case ('time') {
+                        <app-edit-field label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="editing()" [value]="form().time_unit" (valueChange)="patch({ time_unit: $event })" />
+                      }
+                      @case ('size') {
+                        <app-edit-field label="Size" type="select" density="page" [options]="sizeOptions()" [editing]="editing()" [value]="form().size" (valueChange)="patch({ size: $event })" />
+                      }
+                      @case ('capacity') {
+                        <app-edit-field label="Max capacity (guests)" type="number" density="page" [editing]="editing()" [value]="form().capacity" (valueChange)="patch({ capacity: $event })" />
+                      }
+                    }
                   </div>
                 </div>
-                @if (canEditPhotos()) {
-                  <div class="flex flex-col">
-                    <label class="bp-field-label block">Quick upload</label>
-                    <div class="bp-dropzone mt-2 flex-1" [class.bp-dropzone--on]="dragOver()"
-                         (dragover)="$event.preventDefault(); dragOver.set(true)"
-                         (dragleave)="dragOver.set(false)"
-                         (drop)="onDrop($event)"
-                         role="button" tabindex="0"
-                         (click)="dzInput.click()" (keydown.enter)="dzInput.click()">
-                      <input #dzInput type="file" class="hidden" accept="image/*" multiple (change)="onMultiFiles($any($event.target))" />
-                      <lucide-icon name="upload" [size]="26" [strokeWidth]="1.5" />
-                      <span class="bp-body-small mt-2">{{ uploadingMulti() ? 'Uploading…' : 'Drop images here' }}</span>
-                      <span class="bp-caption text-secondary mt-1">or click to browse — adds several at once</span>
-                    </div>
-                  </div>
+                }
                 }
               </div>
             }
           </div>
+
           }
 
           @if (tab() === 'details') {
@@ -253,7 +311,7 @@ const WHATS_HOT = "What's Hot";
                type='addon' child authored with the SAME editor as variants. -->
           <div class="bp-card bp-edit-section" [class.is-collapsed]="!sectionOpen('addons')">
             <button type="button" class="flex w-full items-center justify-between bp-accordion-toggle" (click)="toggleSection('addons')">
-              <h3 class="bp-edit-section-title">Add-ons</h3>
+              <h3 class="bp-edit-section-title">Extras</h3>
               <lucide-icon [name]="sectionOpen('addons') ? 'chevron-down' : 'chevron-right'" [size]="16" class="text-muted" />
             </button>
             @if (sectionOpen('addons')) {
@@ -274,7 +332,7 @@ const WHATS_HOT = "What's Hot";
                     <lucide-icon name="layers" [size]="14" /> Add from catalogue
                   </button>
                 </div>
-                <app-bundle-part-picker [(open)]="partPickerOpen" [supplierId]="bundleOrgId()" [excludeId]="itemId" (picked)="onPickPart($event)" />
+                <app-bundle-part-picker [(open)]="partPickerOpen" [supplierId]="bundleOrgId()" [excludeId]="itemId" (picked)="onPickChild(addons, selectedAddon, $event)" />
                 <app-item-children-editor
                   [rows]="addons()"
                   [selectedIndex]="selectedAddon()"
@@ -287,11 +345,11 @@ const WHATS_HOT = "What's Hot";
                   [timeUnitOptions]="timeUnitOptions()"
                   [sizeOptions]="sizeOptions()"
                   (selectRow)="selectedAddon.set($event)"
-                  (add)="addAddon()"
-                  (remove)="removeAddon($event)"
-                  (patchRow)="patchAddon(selectedAddon(), $event.key, $event.value)"
-                  (patchAt)="patchAddon($event.index, $event.key, $event.value)"
-                  (patchGroups)="patchAddonGroups($event)"
+                  (add)="addChild(addons, selectedAddon)"
+                  (remove)="removeChild(addons, selectedAddon, $event)"
+                  (patchRow)="patchChild(addons, selectedAddon(), $event.key, $event.value)"
+                  (patchAt)="patchChild(addons, $event.index, $event.key, $event.value)"
+                  (patchGroups)="patchChildGroups(addons, selectedAddon(), $event)"
                   (reorder)="onChildReorder(addons, selectedAddon, $event)"
                   [imagesTpl]="addonImagesTpl" />
                 <ng-template #addonImagesTpl>
@@ -343,103 +401,31 @@ const WHATS_HOT = "What's Hot";
           </div>
           }
 
-          @if (tab() === 'pricing') {
-          <!-- pV2-STORE-PACKAGES-01 — buyer preview: the packages (or variants) as the
-               SAME chips the marketplace quick-view renders (name + cost + description),
-               live from the editor state. Shown in read + edit (a WYSIWYG preview). -->
+          @if (tab() === 'options') {
+          <!-- OPTIONS tab — the mode's pricing table (packages / bundle parts / spaces /
+               cascading selector / volume) in a named accordion. The cost for parent-priced
+               modes sits under "How is this sold?" on the Listing tab (Liam 2026-12-03). -->
+          <!-- Buyer preview (the chips the marketplace renders) — view mode. -->
           @if (!editing() && hasPreview()) {
             <div class="bp-card" style="padding: 1rem 1.15rem;">
               <app-item-variant-picker [attributes]="previewAttributes()" [basePrice]="basePriceNum()" [showPrice]="true" />
             </div>
           }
-          <!-- pV2-STORE-TAXONOMY-01 — Volume pricing + Options as their OWN section
-               (Liam), separate from the 5 describe-groups. Editing only; the
-               read-only view renders them via app-item-attribute-cards below. -->
           @if (editing()) {
             <div class="bp-card bp-edit-section" [class.is-collapsed]="!sectionOpen('extras')">
               <button type="button" class="flex w-full items-center justify-between bp-accordion-toggle" (click)="toggleSection('extras')">
-                <h3 class="bp-edit-section-title">Pricing &amp; Options</h3>
+                <h3 class="bp-edit-section-title">{{ pricingTabLabel() }}</h3>
                 <lucide-icon [name]="sectionOpen('extras') ? 'chevron-down' : 'chevron-right'" [size]="16" class="text-muted" />
               </button>
               @if (sectionOpen('extras')) {
-                <!-- pV2-STORE-PACKAGES-01 — How is this sold? Category-driven sell modes
-                     (sell-modes.ts); picking one seeds the composition below. -->
-                <div class="bp-qv-spec mt-4">
-                  <span class="bp-qv-spec__label"><lucide-icon name="sparkles" [size]="13" /> How is this sold?</span>
-                  <div class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    @for (m of sellModes; track m.code) {
-                      <button type="button" class="bp-sellmode" [class.bp-sellmode--on]="soldAs() === m.code" (click)="applySellMode(m.code)">
-                        <span class="bp-sellmode__label">{{ m.label }}</span>
-                        <span class="bp-sellmode__hint">{{ m.hint }}</span>
-                      </button>
-                    }
-                  </div>
-                </div>
-
-                @if (soldAs() === 'single' || soldAs() === 'volume' || soldAs() === 'levels' || soldAs() === 'bundle') {
-                <!-- Cost: single + levels (levels = base + option-level upcharges). Volume's
-                     price IS its tiers (no base cost). Volume block below: single + volume.
-                     Bundle MAY carry its own price + unit (Liam 2026-11-30): a package price
-                     (e.g. "£800 / week") with its parts as inclusions, OR left blank so the
-                     parts drive the total. -->
-                @if (soldAs() === 'single' || soldAs() === 'levels' || soldAs() === 'bundle') {
-                <div class="bp-qv-spec mt-4">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> {{ soldAs() === 'bundle' ? 'Bundle Cost' : 'Cost' }}</span>
-                    @if (isEdit) {
-                      <div class="flex items-center gap-2">
-                        @if (estimateTotal() !== null) {
-                          <span class="bp-body-small tabular-nums text-secondary">Estimate £{{ estimateTotal() | number: '1.0-0' }}</span>
-                        }
-                        <button type="button"
-                                class="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-input)] text-muted transition-colors hover:bg-fill hover:text-[var(--theme-accent)]"
-                                title="Build up the cost from components" aria-label="Open cost build-up" (click)="customizeOpen.set(true)">
-                          <lucide-icon name="layers" [size]="16" />
-                        </button>
-                      </div>
-                    }
-                  </div>
-                  <div class="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                    <div class="flex items-end gap-1">
-                      <app-edit-field class="flex-1" [label]="'Ballpark Cost' + currencySuffix()" type="number" density="page" [editing]="editing()" [value]="form().base_price" (valueChange)="patch({ base_price: $event })" />
-                      @if (estimateTotal() !== null && editing()) {
-                        <button type="button"
-                                class="mb-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-input)] text-muted transition-colors hover:bg-fill hover:text-[var(--theme-accent)]"
-                                title="Use the estimate as the Ballpark Cost" aria-label="Use the estimate as the Ballpark Cost" (click)="useEstimate()">
-                          <lucide-icon name="layers-plus" [size]="16" />
-                        </button>
-                      }
-                    </div>
-                    <app-edit-field label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="patch({ unit: $event })" />
-                    <!-- 3rd column — the unit-driven field: Serves (platter) / Time unit (time)
-                         / Size (size). Exactly one, or none for each/per_guest; grid-cols-3
-                         keeps the column's space either way (Liam 2026-11-24). -->
-                    @switch (form().unit) {
-                      @case ('platter') {
-                        <app-edit-field label="Serves (guests per unit)" type="number" density="page" [editing]="editing()" [value]="form().serves" (valueChange)="patch({ serves: $event })" />
-                      }
-                      @case ('time') {
-                        <app-edit-field label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="editing()" [value]="form().time_unit" (valueChange)="patch({ time_unit: $event })" />
-                      }
-                      @case ('size') {
-                        <app-edit-field label="Size" type="select" density="page" [options]="sizeOptions()" [editing]="editing()" [value]="form().size" (valueChange)="patch({ size: $event })" />
-                      }
-                      @case ('capacity') {
-                        <app-edit-field label="Max capacity (guests)" type="number" density="page" [editing]="editing()" [value]="form().capacity" (valueChange)="patch({ capacity: $event })" />
-                      }
-                    }
-                  </div>
-                </div>
-                }
-              <!-- Option Levels (levels) OR Volume pricing (volume) — never on a Single
-                   package, which is one flat price (Liam 2026-11-25). -->
-              @if (soldAs() === 'levels' || soldAs() === 'volume') {
+              <!-- Cascading Selector / Volume summaries — on the Options tab (Liam 2026-12-02). -->
+              @if (tab() === 'options' && (soldAs() === 'levels' || soldAs() === 'volume')) {
               <div class="mt-4 grid grid-cols-1 gap-3">
                 <!-- Variants / Option Levels (multi-dimension matrix: base + upcharges).
                      Levels only — a Single package is one price, no variants (Liam 2026-11-25). -->
                 @if (soldAs() === 'levels') {
                 <div class="bp-qv-spec">
-                  <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> Option Levels</span>
+                  <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> Many Options</span>
                   @if (variantsSummary(); as vs) {
                     <dl class="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
                       @for (d of vs.dims; track d.name) {
@@ -451,7 +437,7 @@ const WHATS_HOT = "What's Hot";
                     <p class="bp-qv-spec__val bp-qv-spec__val--soon">No variants</p>
                   }
                   <button type="button" class="bp-btn-outline bp-body-small mt-2" (click)="openVariantsDialog()">
-                    <lucide-icon name="pencil" [size]="14" /> Edit option levels
+                    <lucide-icon name="pencil" [size]="14" /> Edit options
                   </button>
                 </div>
                 }
@@ -478,32 +464,88 @@ const WHATS_HOT = "What's Hot";
                 }
               </div>
               }
-              }
 
-              @if (soldAs() !== 'single' && soldAs() !== 'levels') {
+              @if (tab() === 'options' && soldAs() === 'bundle') {
+              <!-- Bundle parts = the item's type='bundle' children — a SEPARATE list from the
+                   Add-ons tab (type='addon'). These auto-prefill the shopper's cart; LOCK fixes a
+                   part's quantity (it is NOT the cart-vs-optional switch). Optional extras live on
+                   the Add-ons tab. Same shared grid + catalogue picker as add-ons, different
+                   signal/type (pV2-STORE-BUNDLE-01, Liam 2026-11-30). -->
+              <div class="bp-qv-spec mt-4">
+                <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> Bundle Parts</span>
+                <p class="bp-caption text-secondary mt-1">Add the items this bundle includes and set how many of each — these are auto-added to the shopper's cart. Lock a part to fix its quantity. Optional extras go on the Extras tab.</p>
+                <div class="mt-3 flex justify-end">
+                  <button type="button" class="bp-btn-outline bp-body-small" (click)="partPickerOpen.set(true)">
+                    <lucide-icon name="layers" [size]="14" /> Add from catalogue
+                  </button>
+                </div>
+                <app-bundle-part-picker [(open)]="partPickerOpen" [supplierId]="bundleOrgId()" [excludeId]="itemId" (picked)="onPickChild(bundleParts, selectedBundlePart, $event)" />
+                <app-item-children-editor
+                  [rows]="bundleParts()"
+                  [selectedIndex]="selectedBundlePart()"
+                  label="part"
+                  presentation="picklist"
+                  [showColor]="false"
+                  [showCost]="true"
+                  [currencySuffix]="currencySuffix()"
+                  [unitOptions]="unitOptions()"
+                  [timeUnitOptions]="timeUnitOptions()"
+                  [sizeOptions]="sizeOptions()"
+                  (selectRow)="selectedBundlePart.set($event)"
+                  (add)="addChild(bundleParts, selectedBundlePart)"
+                  (remove)="removeChild(bundleParts, selectedBundlePart, $event)"
+                  (patchRow)="patchChild(bundleParts, selectedBundlePart(), $event.key, $event.value)"
+                  (patchAt)="patchChild(bundleParts, $event.index, $event.key, $event.value)"
+                  (patchGroups)="patchChildGroups(bundleParts, selectedBundlePart(), $event)"
+                  (reorder)="onChildReorder(bundleParts, selectedBundlePart, $event)" />
+              </div>
+              }
+              @if (tab() === 'options' && soldAs() === 'spaces') {
+              <!-- pV2-STORE-SPACES-01 — spaces/rooms = type='space' children, a cart group
+                   (multi-pick): same shared grid + reconcile as add-ons/bundle, different type.
+                   Each room is a pick-and-quantity line in the shopper's cart. Label +
+                   presentation ride packagesMeta (soldAs lives there). -->
+              <div class="bp-qv-spec mt-4">
+                <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ packagesMeta().label || 'Space' }}</span>
+                <p class="bp-caption text-secondary mt-1">Add the rooms or areas a buyer can book — each becomes a pick-and-quantity line in their cart. Set a capacity per space.</p>
+                <div class="mt-3">
+                  <app-edit-field label="Group label" density="page" [editing]="true" [value]="packagesMeta().label" (valueChange)="patchPackagesMeta({ label: $event })" />
+                </div>
+                <app-item-children-editor
+                  [rows]="spaces()"
+                  [selectedIndex]="selectedSpace()"
+                  label="space"
+                  presentation="picklist"
+                  [showColor]="false"
+                  [showCost]="true"
+                  [currencySuffix]="currencySuffix()"
+                  [unitOptions]="unitOptions()"
+                  [timeUnitOptions]="timeUnitOptions()"
+                  [sizeOptions]="sizeOptions()"
+                  (selectRow)="selectedSpace.set($event)"
+                  (add)="addChild(spaces, selectedSpace, 'capacity')"
+                  (remove)="removeChild(spaces, selectedSpace, $event)"
+                  (patchRow)="patchChild(spaces, selectedSpace(), $event.key, $event.value)"
+                  (patchAt)="patchChild(spaces, $event.index, $event.key, $event.value)"
+                  (patchGroups)="patchChildGroups(spaces, selectedSpace(), $event)"
+                  (reorder)="onChildReorder(spaces, selectedSpace, $event)" />
+              </div>
+              }
+              @if (tab() === 'options' && soldAs() !== 'single' && soldAs() !== 'volume' && soldAs() !== 'levels' && soldAs() !== 'bundle' && soldAs() !== 'spaces') {
               <!-- pV2-STORE-PACKAGES-01 — the composition editor: chips + per-row form,
                    seeded by "How is this sold?" above. One mechanism for packages /
                    options / sizes / spaces. -->
               <div class="bp-qv-spec mt-4">
-                @if (soldAs() === 'bundle') {
-                  <!-- Bundle: the pricing-page grid IS the cart prefill — no group config needed,
-                       the items just auto-add (Liam 2026-11-30). Same editor as Add-ons. -->
-                  <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> Bundle Cart Items</span>
-                  <p class="bp-caption text-secondary mt-1">Any items added below are automatically added to the buyer's cart.</p>
-                } @else {
-                  <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ packagesMeta().label || 'Package' }}</span>
-                  <!-- Group config: what it's called + how the buyer picks (pV2-STORE-PACKAGES-01). -->
-                  <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <app-edit-field label="Group label" density="page" [editing]="true" [value]="packagesMeta().label" (valueChange)="patchPackagesMeta({ label: $event })" />
-                    <app-edit-field label="Show as" type="select" density="page" [options]="presentationOptions" [editing]="true" [value]="packagesMeta().presentation" (valueChange)="patchPackagesMeta({ presentation: $any($event) })" />
-                    <app-edit-field label="Selection" type="select" density="page" [options]="selectOptions" [editing]="true" [value]="packagesMeta().select" (valueChange)="patchPackagesMeta({ select: $any($event) })" />
-                  </div>
-                }
+                <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ packagesMeta().label || 'Package' }}</span>
+                <!-- Group config: what it's called + how the buyer picks (pV2-STORE-PACKAGES-01). -->
+                <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <app-edit-field label="Group label" density="page" [editing]="true" [value]="packagesMeta().label" (valueChange)="patchPackagesMeta({ label: $event })" />
+                  <app-edit-field label="Show as" type="select" density="page" [options]="presentationOptions" [editing]="true" [value]="packagesMeta().presentation" (valueChange)="patchPackagesMeta({ presentation: $any($event) })" />
+                  <app-edit-field label="Selection" type="select" density="page" [options]="selectOptions" [editing]="true" [value]="packagesMeta().select" (valueChange)="patchPackagesMeta({ select: $any($event) })" />
+                </div>
                 <!-- Chips (one per package) + Add — the SAME chip the buyer sees.
-                     Click a chip to edit that package in the form below. -->
-                <!-- Shared chips + per-row form editor (pV2-STORE-VARIANT-CHILDREN-01) — the
-                     SAME component the Add Ons tab uses. Variants show colour + serves/capacity;
-                     cost hides in Volume mode. The gallery is projected so uploads stay here. -->
+                     Click a chip to edit that package in the form below (pV2-STORE-VARIANT-CHILDREN-01).
+                     Variants show colour + serves/capacity; cost hides in Volume mode. -->
                 <app-item-children-editor
                   [rows]="packages()"
                   [selectedIndex]="selectedPackage()"
@@ -516,11 +558,11 @@ const WHATS_HOT = "What's Hot";
                   [timeUnitOptions]="timeUnitOptions()"
                   [sizeOptions]="sizeOptions()"
                   (selectRow)="selectedPackage.set($event)"
-                  (add)="addPackage()"
-                  (remove)="removePackage($event)"
-                  (patchRow)="patchPackage(selectedPackage(), $event.key, $event.value)"
-                  (patchAt)="patchPackage($event.index, $event.key, $event.value)"
-                  (patchGroups)="patchPackageGroups($event)"
+                  (add)="addChild(packages, selectedPackage, soldAs() === 'spaces' ? 'capacity' : '')"
+                  (remove)="removeChild(packages, selectedPackage, $event)"
+                  (patchRow)="patchChild(packages, selectedPackage(), $event.key, $event.value)"
+                  (patchAt)="patchChild(packages, $event.index, $event.key, $event.value)"
+                  (patchGroups)="patchChildGroups(packages, selectedPackage(), $event)"
                   (reorder)="onChildReorder(packages, selectedPackage, $event)"
                   [imagesTpl]="packageImagesTpl" />
                 <ng-template #packageImagesTpl>
@@ -556,6 +598,82 @@ const WHATS_HOT = "What's Hot";
               }
             </div>
           }
+          }
+
+          <!-- Description + Images render only on the Listing tab (Liam 2026-12-02); the Options
+               tab holds just the mode's table. -->
+          @if (tab() === 'listing') {
+          <!-- Description section (Liam 2026-12-03): one container titled "Description",
+               headed by the accordion toggle. Inside: the "What's Included" free text first,
+               then the images (no separate "Images" header). -->
+          <div class="bp-card bp-edit-section" [class.is-collapsed]="!sectionOpen('images')">
+            <button type="button" class="flex w-full items-center justify-between bp-accordion-toggle" (click)="toggleSection('images')">
+              <h3 class="bp-edit-section-title">Description</h3>
+              <lucide-icon [name]="sectionOpen('images') ? 'chevron-down' : 'chevron-right'" [size]="16" class="text-muted" />
+            </button>
+            @if (sectionOpen('images')) {
+              <!-- What's included — free text, always first inside the Description section. -->
+              <div class="mt-4">
+                <label class="bp-field-label">What's Included@if (editing()) {<app-md-help class="ml-1.5 align-middle" />}</label>
+                <textarea class="bp-store-textarea mt-1" rows="4" [ngModel]="form().description" (ngModelChange)="patch({ description: $event })" [readonly]="!editing()" placeholder="Describe the product…"></textarea>
+              </div>
+              <!-- Left: main + gallery; right: a multi-image drop zone (Liam 2026-11-24). -->
+              <div class="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,26rem)_1fr]">
+                <div>
+                  <label class="bp-field-label block">Cover Image</label>
+                  <div
+                    class="bp-item-banner mt-2"
+                    [class.bp-item-banner--readonly]="!canEditPhotos()"
+                    [attr.role]="canEditPhotos() ? 'button' : null"
+                    [attr.tabindex]="canEditPhotos() ? 0 : null"
+                    (click)="canEditPhotos() && imageDrawer.set(true)"
+                    (keydown.enter)="canEditPhotos() && imageDrawer.set(true)"
+                  >
+                    @if (imageUrl()) {
+                      <img [src]="imageUrl()" alt="" />
+                    } @else {
+                      <span class="bp-caption">{{ canEditPhotos() ? 'Click to upload cover image' : 'No image' }}</span>
+                    }
+                  </div>
+                  @if (editing() && isApproved()) {
+                    <p class="bp-caption mt-1 text-secondary">Photos are locked on approved items — duplicate to change them.</p>
+                  }
+                  <label class="bp-field-label mt-4 block">Gallery Images</label>
+                  <div class="mt-2">
+                    <app-image-gallery
+                      entityType="item"
+                      [images]="images()"
+                      [primaryUrl]="imageUrl()"
+                      [showSetCover]="false"
+                      [searchSeed]="form().name"
+                      [editable]="canEditPhotos()"
+                      [columns]="4"
+                      [tileAspect]="'1 / 1'"
+                      [maxSlots]="maxImages()"
+                      (imagesChange)="onImagesChange($event)"
+                      (primarySet)="onSetPrimary($event)"
+                    />
+                  </div>
+                </div>
+                @if (canEditPhotos()) {
+                  <div class="flex flex-col">
+                    <label class="bp-field-label block">Quick upload</label>
+                    <div class="bp-dropzone mt-2 flex-1" [class.bp-dropzone--on]="dragOver()"
+                         (dragover)="$event.preventDefault(); dragOver.set(true)"
+                         (dragleave)="dragOver.set(false)"
+                         (drop)="onDrop($event)"
+                         role="button" tabindex="0"
+                         (click)="dzInput.click()" (keydown.enter)="dzInput.click()">
+                      <input #dzInput type="file" class="hidden" accept="image/*" multiple (change)="onMultiFiles($any($event.target))" />
+                      <lucide-icon name="upload" [size]="26" [strokeWidth]="1.5" />
+                      <span class="bp-body-small mt-2">{{ uploadingMulti() ? 'Uploading…' : 'Drop images here' }}</span>
+                      <span class="bp-caption text-secondary mt-1">or click to browse — adds several at once</span>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
           }
 
           @if (tab() === 'classify') {
@@ -726,7 +844,7 @@ const WHATS_HOT = "What's Hot";
 
     <!-- Variants (multi-dimension matrix) — draft edited in the dialog, committed on
          Done (same pattern as Options/Volume). Wider — the combo table needs room. -->
-    <app-modal [title]="soldAs() === 'levels' ? 'Option Levels' : 'Variants'" [open]="variantsDialogOpen()" (close)="cancelVariantsDialog()" width="760px" maxWidth="96vw">
+    <app-modal [title]="soldAs() === 'levels' ? 'Many Options' : 'Variants'" [open]="variantsDialogOpen()" (close)="cancelVariantsDialog()" width="760px" maxWidth="96vw">
       <app-item-variants-editor [variants]="variantsSeed()" (variantsChange)="variantsDraft.set($event)" />
       <button modalFooter type="button" class="bp-btn--secondary" (click)="cancelVariantsDialog()">Cancel</button>
       <button modalFooter type="button" class="bp-btn--primary" (click)="saveVariantsDialog()">Done</button>
@@ -775,16 +893,25 @@ export class ItemEditComponent {
   protected readonly itemId = this.route.snapshot.paramMap.get('id');
   protected readonly isEdit = !!this.itemId;
 
-  /** pV2-STORE-ITEM-TABS-01 — editor tabs: Listing / Pricing / Details (Liam 2026-11-24). */
+  /** pV2-STORE-ITEM-TABS-01 — editor tabs. The 'options' tab holds the mode's table
+   *  (packages / bundle parts / spaces / cascading selector / volume) and is named for it;
+   *  it's hidden for a plain Single item, which has no table (Liam 2026-12-02). */
   protected readonly TABS = [
     { key: 'listing', label: 'Listing' },
-    { key: 'pricing', label: 'Pricing' },
-    { key: 'addons', label: 'Add Ons' },
+    { key: 'options', label: 'Options' },
+    { key: 'addons', label: 'Extras' },
     { key: 'details', label: 'Details' },
     { key: 'classify', label: 'Classify' },
   ] as const;
-  protected readonly tab = signal<'listing' | 'pricing' | 'addons' | 'details' | 'classify'>('listing');
-  protected setTab(k: 'listing' | 'pricing' | 'addons' | 'details' | 'classify'): void { this.tab.set(k); }
+  protected readonly tab = signal<'listing' | 'options' | 'addons' | 'details' | 'classify'>('listing');
+  protected setTab(k: 'listing' | 'options' | 'addons' | 'details' | 'classify'): void { this.tab.set(k); }
+  /** The Options tab is hidden when a plain Single item has no table to configure. */
+  protected readonly optionsTabActive = computed(() => this.soldAs() !== 'single');
+  protected readonly visibleTabs = computed(() => this.TABS.filter((t) => t.key !== 'options' || this.optionsTabActive()));
+  /** If the Options tab is showing but the mode no longer has a table, fall back to Listing. */
+  private readonly _optionsTabGuard = effect(() => {
+    if (this.tab() === 'options' && !this.optionsTabActive()) this.tab.set('listing');
+  });
 
   // pV2-BUILDUP-03 — the "Cost build-up / estimate" composition editor. The panel
   // (app-customize-dialog) runs in ITEM mode off itemId (loads/saves the item's own
@@ -951,11 +1078,25 @@ export class ItemEditComponent {
   protected readonly addonDragOver = signal(false);
   protected readonly addonUploadingMulti = signal(false);
   private readonly hadAddonRows = signal(false);
+  // pV2-STORE-BUNDLE-01 — bundle parts (type='bundle'): a SEPARATE list from add-ons. These
+  // auto-prefill the shopper's cart; add-ons are optional. Same row shape + editor.
+  protected readonly bundleParts = signal<PackageRow[]>([]);
+  protected readonly selectedBundlePart = signal(0);
+  protected readonly selectedBundlePartRow = computed<PackageRow | null>(() => this.bundleParts()[this.selectedBundlePart()] ?? null);
+  private readonly hadBundleRows = signal(false);
+  // pV2-STORE-SPACES-01 — spaces/rooms (type='space'): a SEPARATE cart collection, same
+  //    engine + editor as add-ons/bundle, just a different type so it can diverge later.
+  //    Its own grid when soldAs='spaces'; reuses packagesMeta for the group label +
+  //    presentation (Liam 2026-12-01, "shared code, same behavior across these types").
+  protected readonly spaces = signal<PackageRow[]>([]);
+  protected readonly selectedSpace = signal(0);
+  protected readonly selectedSpaceRow = computed<PackageRow | null>(() => this.spaces()[this.selectedSpace()] ?? null);
+  private readonly hadSpaceRows = signal(false);
   // pV2-STORE-PACKAGES-01 — group presentation config.
   protected readonly packagesMeta = signal<PackagesMeta>({ label: 'Package', presentation: 'buttons', select: 'one', soldAs: '' });
   protected patchPackagesMeta(p: Partial<PackagesMeta>): void { this.packagesMeta.update((m) => ({ ...m, ...p })); this.scheduleSave(); }
   // pV2-ADDONS-01 — add-ons group config (same controls as packages; buyer multi-picks).
-  protected readonly addonsMeta = signal<PackagesMeta>({ label: 'Add-on', presentation: 'buttons', select: 'multi', soldAs: '' });
+  protected readonly addonsMeta = signal<PackagesMeta>({ label: 'Extra', presentation: 'buttons', select: 'multi', soldAs: '' });
   protected patchAddonsMeta(p: Partial<PackagesMeta>): void { this.addonsMeta.update((m) => ({ ...m, ...p })); this.scheduleSave(); }
   // pV2-ADDONS-BUNDLE-REF-01 — the "Add from catalogue" part picker (bundle authoring).
   protected readonly partPickerOpen = signal(false);
@@ -969,8 +1110,133 @@ export class ItemEditComponent {
   protected readonly topCategoryName = computed<string | null>(() =>
     (this.categoriesRes.value() ?? []).find((c) => c.id === this.form().category_id)?.name ?? null,
   );
-  /** Every sell mode, always — the supplier picks the one that fits (Liam 2026-11-25). */
-  protected readonly sellModes: SellModeDef[] = ALL_SELL_MODES.map((c) => SELL_MODES[c]);
+  // pV2-STORE-SELLMODE-UX-01 — the compact selector groups the eight codes into FIVE
+  // primaries (Liam 2026-12-02). Package fans out to its three label-templates (which
+  // differ only in seeded option NAMES — sell-modes.ts); Venue = spaces. Volume is an
+  // orthogonal Options pill. A primary applies its default code; the derived helpers
+  // below drive highlight / hint / the "priced per …" note. Pure presentation.
+  protected readonly sellPrimaries: { key: string; label: string; hint: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string }[] }[] = [
+    { key: 'single', label: 'Single', hint: 'One offering at one price', code: 'single',
+      subs: [
+        { code: 'single', label: 'One Cost' },
+        { code: 'volume', label: 'Volume Pricing' },
+      ] },
+    { key: 'package', label: 'Package', hint: 'Pick one — good/better/best, sizes, or your own list', code: 'tiers',
+      subs: [
+        { code: 'tiers', label: 'Tier' },
+        { code: 'sizes', label: 'Size' },
+        { code: 'colours', label: 'Colour' },
+        { code: 'shapes', label: 'Shape' },
+        { code: 'custom', label: 'Custom' },
+      ] },
+    { key: 'bundle', label: 'Bundle', hint: 'A base plus its parts, sold as one', code: 'bundle',
+      subs: [
+        { code: 'bundle', label: 'Fixed', lock: true },
+        { code: 'bundle', label: 'Custom', lock: false },
+      ] },
+    { key: 'venue', label: 'Venue', hint: 'For venues with rooms or areas to book', code: 'spaces',
+      subs: [
+        // Single Space = one editable price, per day, no table (Liam 2026-12-02) → it's a
+        // 'single' item; the picked-primary tracking keeps the Venue pill highlighted.
+        { code: 'single', label: 'Single Space', unit: 'time', timeUnit: 'day' },
+        { code: 'spaces', label: 'Many Spaces', select: 'multi' },
+      ] },
+    { key: 'levels', label: 'Many Options', hint: 'A base plus nested options — pick each, the price adds up', code: 'levels' },
+  ];
+  /** Bundle sub-mode default (Liam 2026-12-02): Fixed = parts LOCKED (you set the qty, fixed
+   *  cost); Custom = parts UNLOCKED (the shopper sets how many of each). Stamped onto the parts. */
+  protected readonly bundleLockDefault = signal(true);
+  /** The codes each primary can resolve to — used to disambiguate a shared code (e.g. 'single'
+   *  is both the Single primary's One Cost AND Venue's Single Space). */
+  private readonly PRIMARY_CODES: Record<string, SellModeCode[]> = {
+    single: ['single', 'volume'],
+    package: ['tiers', 'sizes', 'colours', 'shapes', 'custom'],
+    bundle: ['bundle'],
+    venue: ['spaces', 'single'],
+    levels: ['levels'],
+  };
+  /** The primary the user last clicked — disambiguates a shared code (Venue > Single Space uses
+   *  'single' too). Transient (not persisted): on an edit reload, a single-price venue derives
+   *  to the Single primary, which is functionally identical (Liam 2026-12-02). */
+  protected readonly pickedPrimary = signal<string | null>(null);
+  /** The primary key for the current mode. Honours the picked primary when its code set still
+   *  matches; otherwise derives (Single/Volume → Single; package styles → package; spaces →
+   *  venue; bundle / levels are their own). */
+  protected readonly activePrimary = computed<string | null>(() => {
+    const s = this.soldAs();
+    const picked = this.pickedPrimary();
+    if (picked && this.PRIMARY_CODES[picked]?.includes(s)) return picked;
+    if (s === 'tiers' || s === 'sizes' || s === 'colours' || s === 'shapes' || s === 'custom') return 'package';
+    if (s === 'spaces') return 'venue';
+    if (s === 'single' || s === 'volume') return 'single';
+    return s; // bundle | levels
+  });
+  /** The sub-templates of the active primary (Single → One Cost / Volume; Package → its
+   *  label-templates) — the reveal row. */
+  protected readonly activeSubs = computed(() => this.sellPrimaries.find((p) => p.key === this.activePrimary())?.subs ?? []);
+  /** The one-line hint for the current selection. */
+  protected readonly sellHint = computed<string>(() => {
+    if (this.soldAs() === 'volume') return 'One price with quantity-break discounts for larger quantities.';
+    return this.sellPrimaries.find((p) => p.key === this.activePrimary())?.hint ?? '';
+  });
+  /** Pick a primary → remember it (disambiguates shared codes) + apply its default code. */
+  protected selectPrimary(p: { key: string; code: SellModeCode }): void { this.pickedPrimary.set(p.key); void this.applySellMode(p.code); }
+  /** The lead label for the sub-row, by primary. */
+  protected readonly subLead = computed<string>(() => {
+    switch (this.activePrimary()) {
+      case 'package': return 'Which style?';
+      case 'venue': return 'Spaces';
+      case 'bundle': return 'Parts';
+      case 'single': return 'Pricing';
+      default: return '';
+    }
+  });
+  /** Is a sub the active one? Package/Single subs differ by CODE; Venue subs by multi-pick
+   *  (select); Bundle subs by the lock default. */
+  protected subActive(s: { code: SellModeCode; select?: 'one' | 'multi'; lock?: boolean }): boolean {
+    if (s.select) return this.soldAs() === s.code && this.packagesMeta().select === s.select;
+    if (s.lock !== undefined) return this.soldAs() === s.code && this.bundleLockDefault() === s.lock;
+    return this.soldAs() === s.code;
+  }
+  /** Pick a sub. Switches mode if the code differs, then applies the sub's config — multi-pick
+   *  (Venue) or the lock default (Bundle, re-stamped onto existing parts). */
+  protected selectSub(s: { code: SellModeCode; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string }): void {
+    const apply = (): void => {
+      if (s.select) this.patchPackagesMeta({ select: s.select });
+      if (s.lock !== undefined) {
+        this.bundleLockDefault.set(s.lock);
+        this.bundleParts.update((rows) => rows.map((r) => ({ ...r, lock: s.lock! })));
+        this.scheduleSave();
+      }
+      // Single Space → a per-day unit by default (editable). Only stamps when the item has no
+      // unit yet, so a supplier's own choice isn't overwritten on a re-click.
+      if (s.unit && !this.form().unit) this.patch({ unit: s.unit });
+      if (s.timeUnit && !this.form().time_unit) this.patch({ time_unit: s.timeUnit });
+    };
+    if (this.soldAs() !== s.code) void this.applySellMode(s.code).then(apply);
+    else apply();
+  }
+  /** Does the parent carry a price (Single/Volume/Levels/Bundle) or is it child-priced
+   *  (Package/Venue — each option/space sets its own)? Drives the cost display. */
+  protected readonly parentPriced = computed(() => ['single', 'volume', 'levels', 'bundle'].includes(this.soldAs()));
+  /** The noun for the "priced per …" note when the parent has no price. */
+  protected readonly childPriceNoun = computed(() => (this.soldAs() === 'spaces' ? 'space' : 'option'));
+  /** The pricing tab + section label, named for HOW the item is sold (Liam 2026-12-02):
+   *  Packages / Bundle / Spaces / Option Levels / Volume, else Pricing. */
+  protected readonly pricingTabLabel = computed<string>(() => {
+    switch (this.soldAs()) {
+      case 'tiers': case 'sizes': case 'custom': return 'Packages';
+      case 'colours': return 'Colours';
+      case 'shapes': return 'Shapes';
+      case 'bundle': return 'Bundle';
+      case 'spaces': return 'Spaces';
+      case 'levels': return 'Many Options';
+      case 'volume': return 'Volume pricing';
+      default: return 'Pricing';
+    }
+  });
+  /** The "what does each mean?" info panel toggle for the sell-mode selector. */
+  protected readonly sellHelpOpen = signal(false);
   /** The current mode — stored, else derived. A legacy item carrying the old
    *  attributes.variants matrix (no stored soldAs, no child rows) opens in Option Levels
    *  so its existing variants show without a manual mode switch (Liam 2026-11-26 — the
@@ -985,11 +1251,16 @@ export class ItemEditComponent {
   protected async applySellMode(code: SellModeCode): Promise<void> {
     if (code === this.soldAs() && this.packagesMeta().soldAs) return;
     const seed = sellModeSeed(code);
-    const hasRows = this.packages().some((p) => p.name.trim() !== '');
-    // single clears options; tiers/sizes seed a named set → both REPLACE existing rows.
-    // spaces starts clean too (a room/area set — Bronze/Silver/Gold are nonsense as
-    // spaces, Liam 2026-11-25): it seeds no rows, so "replace" clears to an empty
-    // capacity-unit set. Only custom carries existing rows forward (build-your-own).
+    // Only warn once the USER has actually entered option data — a cost, a description or
+    // an image. Freshly SEEDED rows (Bronze/Silver/Gold names only, no price) don't count,
+    // so picking a mode then switching on an untouched item never nags (Liam 2026-12-02).
+    const hasRows = this.packages().some((p) => String(p.cost ?? '') !== '' || (p.description ?? '').trim() !== '' || (p.images?.length ?? 0) > 0);
+    // single clears options; tiers/sizes/colours/shapes/custom seed a named set → all REPLACE
+    // existing rows (Custom seeds its own generic Option 1/Option 2 rather than inheriting the
+    // previous style's names — Liam 2026-12-03). spaces starts clean too (a room/area set —
+    // Bronze/Silver/Gold are nonsense as spaces, Liam 2026-11-25): it seeds no rows, so
+    // "replace" clears to an empty capacity-unit set. The warn below only fires when the user
+    // entered real data (a cost/description/image), so swapping unpriced seeds never nags.
     const willReplaceRows = code === 'single' || code === 'spaces' || seed.rows.length > 0;
     if (hasRows && willReplaceRows) {
       const ok = await this.confirm.ask({
@@ -1105,10 +1376,12 @@ export class ItemEditComponent {
   });
 
   protected readonly heroTitle = computed(() =>
-    this.isModerator() ? 'Review product'
-    : this.isViewer() || this.isApproved() ? 'Product'
-    // Editing an existing product → show its name (falls back until the form loads).
-    : this.isEdit ? (this.form().name?.trim() || 'Edit product') : 'Add product'
+    // Any EXISTING item (edit / view / approved / moderate) shows its own name — the
+    // status is carried by the subtitle + pill, not the title. Only the role label
+    // stands in while the form is still loading (name empty). Create = 'Add product'.
+    this.isEdit || this.isViewer()
+      ? (this.form().name?.trim() || (this.isModerator() ? 'Review product' : 'Product'))
+      : 'Add product'
   );
   protected readonly heroSubtitle = computed(() =>
     this.isModerator() ? 'Approve or reject this submission.'
@@ -1367,9 +1640,23 @@ export class ItemEditComponent {
       }
       this.hadAddonRows.set(addonKids.length > 0);
       this.addons.set(addonKids.map((v) => this.childToPackageRow(v)));
+      // pV2-STORE-BUNDLE-01 — load bundle-part child rows (type='bundle'), SEPARATE from add-ons.
+      let bundleKids: VariantRow[] = [];
+      if (!this.targetOrgId && !this.isModerator() && !this.isViewer()) {
+        try { bundleKids = await firstValueFrom(this.store.getBundleParts(params)); } catch { bundleKids = []; }
+      }
+      this.hadBundleRows.set(bundleKids.length > 0);
+      this.bundleParts.set(bundleKids.map((v) => this.childToPackageRow(v)));
+      // pV2-STORE-SPACES-01 — load space/room child rows (type='space'), SEPARATE cart group.
+      let spaceKids: VariantRow[] = [];
+      if (!this.targetOrgId && !this.isModerator() && !this.isViewer()) {
+        try { spaceKids = await firstValueFrom(this.store.getSpaces(params)); } catch { spaceKids = []; }
+      }
+      this.hadSpaceRows.set(spaceKids.length > 0);
+      this.spaces.set(spaceKids.map((v) => this.childToPackageRow(v)));
       const am = (attrs['addons_meta'] ?? {}) as Partial<PackagesMeta>;
       this.addonsMeta.set({
-        label: typeof am.label === 'string' && am.label.trim() ? am.label : 'Add-on',
+        label: typeof am.label === 'string' && am.label.trim() ? am.label : 'Extra',
         presentation: am.presentation === 'picklist' ? 'picklist' : 'buttons',
         select: am.select === 'one' ? 'one' : 'multi',
         soldAs: '',
@@ -1427,60 +1714,44 @@ export class ItemEditComponent {
   protected addDraftTier(): void { this.volumeDraft.update((d) => [...d, { min: '', max: '', price: '' }]); }
   protected removeDraftTier(i: number): void { this.volumeDraft.update((d) => d.filter((_, x) => x !== i)); }
 
-  // ── Packages (child "variant" items) — chips + per-row form (pV2-STORE-PACKAGES-01) ──
-  protected addPackage(): void {
-    const unit = this.soldAs() === 'spaces' ? 'capacity' : ''; // spaces default to a capacity
-    this.packages.update((p) => [...p, { name: '', description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
-    this.selectedPackage.set(this.packages().length - 1); // edit the new one
+  // ── Child lists (packages / add-ons / bundle parts) — ONE set of operations over a
+  //    (list, selection) signal pair; each grid in the template wires its own signals in,
+  //    exactly like onChildReorder. Factored from the per-list handlers (pV2-STORE-BUNDLE-01,
+  //    2026-11-30). Packages are type='variant' rows, add-ons type='addon', bundle type='bundle'
+  //    — the row shape + editing are identical; only the list + persist target differ. ──
+  /** A fresh, empty child row (spaces packages pass unit='capacity'). */
+  private blankChildRow(unit = ''): PackageRow {
+    return { name: '', description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' };
+  }
+  protected addChild(rows: WritableSignal<PackageRow[]>, sel: WritableSignal<number>, unit = ''): void {
+    rows.update((l) => [...l, this.blankChildRow(unit)]);
+    sel.set(rows().length - 1); // edit the new one
     this.scheduleSave();
   }
-  protected removePackage(i: number): void {
-    this.packages.update((p) => p.filter((_, x) => x !== i));
-    this.selectedPackage.set(Math.max(0, Math.min(this.selectedPackage(), this.packages().length - 1)));
-    this.scheduleSave();
-  }
-  protected patchPackage(i: number, key: keyof PackageRow, val: string): void {
-    this.packages.update((p) => p.map((r, x) => (x === i ? { ...r, [key]: key === 'lock' ? val === 'true' : val } : r)));
-    this.scheduleSave();
-  }
-
-  // ── Add-ons (child items, type='addon') — same editor, own list (pV2-ADDONS-01) ──
-  protected addAddon(): void {
-    this.addons.update((a) => [...a, { name: '', description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit: '', serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' }]);
-    this.selectedAddon.set(this.addons().length - 1);
-    this.scheduleSave();
-  }
-  /** pV2-ADDONS-BUNDLE-REF-01 — a catalogue item (+ variant) was picked: fold it into the
-   *  Add-Ons grid as a part row seeded from the item (name/cost/unit/image snapshot) and
-   *  linked back via source_item_id/variant_id. Qty comes from the picker; lock/reprice are
-   *  set in the grid afterwards. */
-  protected onPickPart(p: BundlePartPick): void {
-    this.addons.update((a) => [...a, {
-      name: p.name, description: '', cost: p.cost, qty: p.qty || '1', lock: false, leadTime: '', groups: {},
-      unit: p.unit, serves: p.serves, capacity: '', timeUnit: p.timeUnit, size: '', images: p.images, color: p.color,
-      sourceItemId: p.sourceItemId, variantId: p.variantId,
+  /** A catalogue item (+ variant) was picked: fold it into the grid as a row seeded from the
+   *  item (name/cost/unit/image snapshot) + back-linked via source_item_id/variant_id
+   *  (pV2-ADDONS-BUNDLE-REF-01). Qty comes from the picker; lock/reprice set in the grid after. */
+  protected onPickChild(rows: WritableSignal<PackageRow[]>, sel: WritableSignal<number>, p: BundlePartPick): void {
+    rows.update((l) => [...l, {
+      ...this.blankChildRow(p.unit),
+      name: p.name, cost: p.cost, qty: p.qty || '1', serves: p.serves, timeUnit: p.timeUnit,
+      images: p.images, color: p.color, sourceItemId: p.sourceItemId, variantId: p.variantId,
     }]);
-    this.selectedAddon.set(this.addons().length - 1);
+    sel.set(rows().length - 1);
     this.scheduleSave();
   }
-  protected removeAddon(i: number): void {
-    this.addons.update((a) => a.filter((_, x) => x !== i));
-    this.selectedAddon.set(Math.max(0, Math.min(this.selectedAddon(), this.addons().length - 1)));
+  protected removeChild(rows: WritableSignal<PackageRow[]>, sel: WritableSignal<number>, i: number): void {
+    rows.update((l) => l.filter((_, x) => x !== i));
+    sel.set(Math.max(0, Math.min(sel(), rows().length - 1)));
     this.scheduleSave();
   }
-  protected patchAddon(i: number, key: keyof PackageRow, val: string): void {
-    this.addons.update((a) => a.map((r, x) => (x === i ? { ...r, [key]: key === 'lock' ? val === 'true' : val } : r)));
+  protected patchChild(rows: WritableSignal<PackageRow[]>, i: number, key: keyof PackageRow, val: string): void {
+    rows.update((l) => l.map((r, x) => (x === i ? { ...r, [key]: key === 'lock' ? val === 'true' : val } : r)));
     this.scheduleSave();
   }
-  /** The selected child's describe-groups changed (per-part Details) — store the map + autosave. */
-  protected patchAddonGroups(groups: GroupMap): void {
-    const i = this.selectedAddon();
-    this.addons.update((a) => a.map((r, x) => (x === i ? { ...r, groups } : r)));
-    this.scheduleSave();
-  }
-  protected patchPackageGroups(groups: GroupMap): void {
-    const i = this.selectedPackage();
-    this.packages.update((p) => p.map((r, x) => (x === i ? { ...r, groups } : r)));
+  /** The selected row's describe-groups changed (per-part Details) — store the map + autosave. */
+  protected patchChildGroups(rows: WritableSignal<PackageRow[]>, i: number, groups: GroupMap): void {
+    rows.update((l) => l.map((r, x) => (x === i ? { ...r, groups } : r)));
     this.scheduleSave();
   }
 
@@ -1696,7 +1967,7 @@ export class ItemEditComponent {
       }
       // pV2-STORE-VARIANT-CHILDREN-01 / pV2-ADDONS-01 — persist variants + add-ons as child
       // items (owner path).
-      if (savedId && !this.targetOrgId) { await this.persistVariants(savedId); await this.persistAddons(savedId); }
+      if (savedId && !this.targetOrgId) { await this.persistVariants(savedId); await this.persistAddons(savedId); await this.persistBundleParts(savedId); await this.persistSpaces(savedId); }
       // Mint the id locally too, so a later autosave UPDATEs instead of re-creating.
       if (!id && savedId) this.createdId.set(savedId);
       this.toast.add({ severity: 'success', summary: successMsg, life: 3000 });
@@ -1772,7 +2043,7 @@ export class ItemEditComponent {
         if (!id) this.createdId.set(saved.id);
       }
       const savedId = id ?? this.createdId();
-      if (savedId && !this.targetOrgId) { await this.persistVariants(savedId); await this.persistAddons(savedId); }
+      if (savedId && !this.targetOrgId) { await this.persistVariants(savedId); await this.persistAddons(savedId); await this.persistBundleParts(savedId); await this.persistSpaces(savedId); }
       this.saveState.set('saved');
     } catch (e) {
       console.warn('[ItemEdit] autosave failed', e);
@@ -1885,6 +2156,12 @@ export class ItemEditComponent {
   }
   private persistAddons(itemId: string): Promise<void> {
     return this.persistChildren(itemId, this.addons, this.hadAddonRows, (id, p) => this.store.saveAddons(id, p));
+  }
+  private persistBundleParts(itemId: string): Promise<void> {
+    return this.persistChildren(itemId, this.bundleParts, this.hadBundleRows, (id, p) => this.store.saveBundleParts(id, p));
+  }
+  private persistSpaces(itemId: string): Promise<void> {
+    return this.persistChildren(itemId, this.spaces, this.hadSpaceRows, (id, p) => this.store.saveSpaces(id, p));
   }
 
   /** Ballpark-admin moderation — approve (publish) or reject (hide), then back

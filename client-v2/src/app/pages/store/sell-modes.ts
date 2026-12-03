@@ -6,7 +6,7 @@
 // earlier category-driven curation: it was a hardcoded name-matched placeholder with a
 // deferred "move to category meta" debt, and the filtering wasn't worth its fragility.
 
-export type SellModeCode = 'single' | 'tiers' | 'sizes' | 'spaces' | 'custom' | 'volume' | 'levels' | 'bundle';
+export type SellModeCode = 'single' | 'tiers' | 'sizes' | 'colours' | 'shapes' | 'spaces' | 'custom' | 'volume' | 'levels' | 'bundle';
 
 export interface SellModeDef {
   code: SellModeCode;
@@ -19,6 +19,8 @@ export const SELL_MODES: Record<SellModeCode, SellModeDef> = {
   single: { code: 'single', label: 'Single package', hint: 'One offering at one price' },
   tiers:  { code: 'tiers',  label: 'Bronze, Silver & Gold', hint: 'Good / better / best tiers' },
   sizes:  { code: 'sizes',  label: 'Small, Medium & Large', hint: 'Pick a size' },
+  colours:{ code: 'colours', label: 'Colour', hint: 'Pick a colour' },
+  shapes: { code: 'shapes', label: 'Shape', hint: 'Pick a shape' },
   spaces: { code: 'spaces', label: 'Spaces', hint: 'For venues with multiple rooms or areas to book' },
   custom: { code: 'custom', label: 'Custom options', hint: 'Build your own list' },
   volume: { code: 'volume', label: 'Volume Pricing', hint: 'One price + bulk discount; pick a colour/size' },
@@ -28,7 +30,7 @@ export const SELL_MODES: Record<SellModeCode, SellModeDef> = {
 
 /** Every sell mode, in display order (the "How is this sold?" grid). Offered on every
  *  item regardless of category — the supplier picks the one that fits. */
-export const ALL_SELL_MODES: SellModeCode[] = ['single', 'volume', 'tiers', 'sizes', 'levels', 'spaces', 'bundle', 'custom'];
+export const ALL_SELL_MODES: SellModeCode[] = ['single', 'volume', 'tiers', 'sizes', 'colours', 'shapes', 'levels', 'spaces', 'bundle', 'custom'];
 
 /** A starter row for a mode — name + an optional default chip colour. */
 export interface SellModeRow { name: string; color?: string; }
@@ -51,8 +53,24 @@ export function sellModeSeed(code: SellModeCode): SellModeSeed {
       };
     case 'sizes':
       return { meta: { label: 'Size', presentation: 'buttons', select: 'one' }, rows: [{ name: 'Small' }, { name: 'Medium' }, { name: 'Large' }], rowUnit: '' };
+    case 'colours':
+      // Pick-one colour variants, each seeded with its swatch (the row's `color`).
+      return {
+        meta: { label: 'Colour', presentation: 'buttons', select: 'one' },
+        rows: [
+          { name: 'Red', color: '#E53935' }, { name: 'Green', color: '#43A047' },
+          { name: 'Blue', color: '#1E88E5' }, { name: 'Black', color: '#1F2937' },
+          { name: 'Yellow', color: '#FDD835' }, { name: 'Orange', color: '#FB8C00' },
+          { name: 'Purple', color: '#8E24AA' }, { name: 'Pink', color: '#EC407A' },
+        ],
+        rowUnit: '',
+      };
+    case 'shapes':
+      return { meta: { label: 'Shape', presentation: 'buttons', select: 'one' }, rows: [{ name: 'Rectangle' }, { name: 'Square' }, { name: 'Circle' }, { name: 'Oval' }], rowUnit: '' };
     case 'spaces':
-      return { meta: { label: 'Space', presentation: 'picklist', select: 'one' }, rows: [], rowUnit: 'capacity' };
+      // pV2-STORE-SPACES-01 — rooms/areas are a multi-pick CART group (type='space'), so a
+      // buyer can book several; authored in their own grid, not the variant/packages one.
+      return { meta: { label: 'Space', presentation: 'picklist', select: 'multi' }, rows: [], rowUnit: 'capacity' };
     case 'volume':
       // One price + volume up top; free-pick options (no per-option cost).
       return { meta: { label: 'Option', presentation: 'buttons', select: 'one' }, rows: [], rowUnit: '' };
@@ -61,7 +79,10 @@ export function sellModeSeed(code: SellModeCode): SellModeSeed {
       // not the single-dim chips; no package rows.
       return { meta: { label: 'Option', presentation: 'buttons', select: 'one' }, rows: [], rowUnit: '' };
     case 'custom':
-      return { meta: { label: 'Option', presentation: 'buttons', select: 'one' }, rows: [], rowUnit: '' };
+      // Build-your-own: two starter options so Custom always shows an editable list below the
+      // selector (Liam 2026-12-03). Only used when there are no rows to carry forward (see
+      // applySellMode) — picking Custom from another style keeps that style's options instead.
+      return { meta: { label: 'Option', presentation: 'buttons', select: 'one' }, rows: [{ name: 'Option 1' }, { name: 'Option 2' }], rowUnit: '' };
     case 'bundle':
       // A bundle is this item (the base) + its PARTS, authored as add-on child rows
       // in the Add Ons grid (count → Ballpark, time → cart; £0 part = "Included").
