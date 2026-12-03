@@ -398,8 +398,11 @@ async function listComponents(orgId, itemId) {
   );
   if (!own.rows.length) return null;
   const r = await pool.query(
+    // COMPONENTS ONLY (Liam 2026-12-03): the cost build-up must never touch an item's bundle parts
+    // (type='bundle'), add-ons (type='addon'), variants or spaces — loading them here, then saving,
+    // converted them to components + deleted the rest, corrupting the bundle (pV2-BUILDUP-03).
     `SELECT id, name, base_price, unit, quantity, category_id, type, description, images
-       FROM items WHERE parent_item_id = $1 AND deleted_at IS NULL ORDER BY created_at`,
+       FROM items WHERE parent_item_id = $1 AND type = 'component' AND deleted_at IS NULL ORDER BY created_at`,
     [own.rows[0].id] // resolved UUID — itemId may be a BPIN
   );
   return {
@@ -420,8 +423,11 @@ async function saveComponents(orgId, itemId, components, parentName, parentDescr
     );
     if (!own.rows.length) return null;
     const realId = own.rows[0].id; // itemId may be a BPIN — use the resolved UUID below
+    // COMPONENTS ONLY (Liam 2026-12-03): reconcile just the build-up's own type='component' children.
+    // Before this, the build-up save deleted/retyped an item's bundle parts, add-ons, variants and
+    // spaces — corrupting bundles (their parts became components, hidden from the marketplace).
     const existing = await client.query(
-      `SELECT id FROM items WHERE parent_item_id = $1 AND deleted_at IS NULL`, [realId]
+      `SELECT id FROM items WHERE parent_item_id = $1 AND type = 'component' AND deleted_at IS NULL`, [realId]
     );
     const keep = new Set(list.filter((c) => c.id).map((c) => c.id));
     for (const row of existing.rows) {
@@ -436,7 +442,7 @@ async function saveComponents(orgId, itemId, components, parentName, parentDescr
       if (c.id && keep.has(c.id)) {
         await client.query(
           `UPDATE items SET name=$2, base_price=$3, unit=$4, category_id=$5, type=$6, description=$7, images=$8::jsonb, quantity=$10
-            WHERE id=$1 AND parent_item_id=$9`,
+            WHERE id=$1 AND parent_item_id=$9 AND type='component'`,
           [c.id, nm, cost, c.unit || null, c.categoryId || null, 'component', c.description || null, img, realId, qty]
         );
       } else {
@@ -583,6 +589,11 @@ const listVariants = (orgId, itemId) => listChildren(orgId, itemId, 'variant');
 const saveVariants = (orgId, itemId, variants) => saveChildren(orgId, itemId, variants, 'variant');
 const listAddons = (orgId, itemId) => listChildren(orgId, itemId, 'addon');
 const saveAddons = (orgId, itemId, addons) => saveChildren(orgId, itemId, addons, 'addon');
+// pV2-STORE-BUNDLE-01 — bundle parts: a SEPARATE child collection (type='bundle'), distinct
+// from optional add-ons (type='addon'). Bundle parts auto-prefill the shopper's cart; the
+// `lock` flag only fixes their qty. Same reconcile engine, fixed `type` (Liam 2026-11-30).
+const listBundleParts = (orgId, itemId) => listChildren(orgId, itemId, 'bundle');
+const saveBundleParts = (orgId, itemId, parts) => saveChildren(orgId, itemId, parts, 'bundle');
 
 async function listOptions(itemId) {
   const r = await pool.query(
@@ -666,4 +677,4 @@ async function applyEdit(existing, data, { defaultStatus }) {
   return result;
 }
 
-module.exports = { getAll, getById, getTagsByCategory, countsByCategory, create, update, softDelete, duplicate, listComponents, saveComponents, listChildren, saveChildren, listVariants, saveVariants, listAddons, saveAddons, listOptions, statusCountsForOrg, createForOrg, applyEdit };
+module.exports = { getAll, getById, getTagsByCategory, countsByCategory, create, update, softDelete, duplicate, listComponents, saveComponents, listChildren, saveChildren, listVariants, saveVariants, listAddons, saveAddons, listBundleParts, saveBundleParts, listOptions, statusCountsForOrg, createForOrg, applyEdit };
