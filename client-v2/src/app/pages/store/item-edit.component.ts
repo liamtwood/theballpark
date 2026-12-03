@@ -510,7 +510,33 @@ const WHATS_HOT = "What's Hot";
                   (patchRow)="patchChild(bundleParts, selectedBundlePart(), $event.key, $event.value)"
                   (patchAt)="patchChild(bundleParts, $event.index, $event.key, $event.value)"
                   (patchGroups)="patchChildGroups(bundleParts, selectedBundlePart(), $event)"
-                  (reorder)="onChildReorder(bundleParts, selectedBundlePart, $event)" />
+                  (reorder)="onChildReorder(bundleParts, selectedBundlePart, $event)"
+                  [imagesTpl]="bundlePartImagesTpl" />
+                <ng-template #bundlePartImagesTpl>
+                  @if (selectedBundlePartRow(); as b) {
+                    <app-image-gallery
+                      entityType="item"
+                      [images]="b.images"
+                      [primaryUrl]="packageCoverUrl(b)"
+                      [showSetCover]="false"
+                      [searchSeed]="b.name || form().name"
+                      [editable]="true"
+                      [columns]="4" [tileAspect]="'1 / 1'" [maxSlots]="6"
+                      (imagesChange)="onChildImagesChange(bundleParts, selectedBundlePart, $event)"
+                      (primarySet)="onChildSetCover(bundleParts, selectedBundlePart, $event)"
+                    />
+                    <div class="bp-dropzone bp-dropzone--sm mt-2" [class.bp-dropzone--on]="bundlePartDragOver()"
+                         (dragover)="$event.preventDefault(); bundlePartDragOver.set(true)"
+                         (dragleave)="bundlePartDragOver.set(false)"
+                         (drop)="onBundlePartDrop($event)"
+                         role="button" tabindex="0"
+                         (click)="bpzInput.click()" (keydown.enter)="bpzInput.click()">
+                      <input #bpzInput type="file" class="hidden" accept="image/*" multiple (change)="onBundlePartMultiFiles($any($event.target))" />
+                      <lucide-icon name="upload" [size]="18" [strokeWidth]="1.5" />
+                      <span class="bp-caption mt-1">{{ bundlePartUploadingMulti() ? 'Uploading…' : 'Drop images to add several' }}</span>
+                    </div>
+                  }
+                </ng-template>
               </div>
               }
               @if (tab() === 'options' && soldAs() === 'spaces') {
@@ -541,7 +567,33 @@ const WHATS_HOT = "What's Hot";
                   (patchRow)="patchChild(spaces, selectedSpace(), $event.key, $event.value)"
                   (patchAt)="patchChild(spaces, $event.index, $event.key, $event.value)"
                   (patchGroups)="patchChildGroups(spaces, selectedSpace(), $event)"
-                  (reorder)="onChildReorder(spaces, selectedSpace, $event)" />
+                  (reorder)="onChildReorder(spaces, selectedSpace, $event)"
+                  [imagesTpl]="spaceImagesTpl" />
+                <ng-template #spaceImagesTpl>
+                  @if (selectedSpaceRow(); as s) {
+                    <app-image-gallery
+                      entityType="item"
+                      [images]="s.images"
+                      [primaryUrl]="packageCoverUrl(s)"
+                      [showSetCover]="false"
+                      [searchSeed]="s.name || form().name"
+                      [editable]="true"
+                      [columns]="4" [tileAspect]="'1 / 1'" [maxSlots]="6"
+                      (imagesChange)="onChildImagesChange(spaces, selectedSpace, $event)"
+                      (primarySet)="onChildSetCover(spaces, selectedSpace, $event)"
+                    />
+                    <div class="bp-dropzone bp-dropzone--sm mt-2" [class.bp-dropzone--on]="spaceDragOver()"
+                         (dragover)="$event.preventDefault(); spaceDragOver.set(true)"
+                         (dragleave)="spaceDragOver.set(false)"
+                         (drop)="onSpaceDrop($event)"
+                         role="button" tabindex="0"
+                         (click)="spzInput.click()" (keydown.enter)="spzInput.click()">
+                      <input #spzInput type="file" class="hidden" accept="image/*" multiple (change)="onSpaceMultiFiles($any($event.target))" />
+                      <lucide-icon name="upload" [size]="18" [strokeWidth]="1.5" />
+                      <span class="bp-caption mt-1">{{ spaceUploadingMulti() ? 'Uploading…' : 'Drop images to add several' }}</span>
+                    </div>
+                  }
+                </ng-template>
               </div>
               }
               @if (tab() === 'options' && soldAs() !== 'single' && soldAs() !== 'volume' && soldAs() !== 'levels' && soldAs() !== 'bundle' && soldAs() !== 'spaces') {
@@ -1018,6 +1070,29 @@ export class ItemEditComponent {
   }
   protected onAddonMultiFiles(input: HTMLInputElement): void {
     void this.childMultiUpload(this.addons, this.selectedAddon, this.addonUploadingMulti, input.files);
+    input.value = '';
+  }
+  // Bundle-part + space drawers share the same image upload as variants/add-ons (Liam 2026-12-03).
+  protected readonly bundlePartDragOver = signal(false);
+  protected readonly bundlePartUploadingMulti = signal(false);
+  protected readonly spaceDragOver = signal(false);
+  protected readonly spaceUploadingMulti = signal(false);
+  protected onBundlePartDrop(e: DragEvent): void {
+    e.preventDefault();
+    this.bundlePartDragOver.set(false);
+    void this.childMultiUpload(this.bundleParts, this.selectedBundlePart, this.bundlePartUploadingMulti, e.dataTransfer?.files ?? null);
+  }
+  protected onBundlePartMultiFiles(input: HTMLInputElement): void {
+    void this.childMultiUpload(this.bundleParts, this.selectedBundlePart, this.bundlePartUploadingMulti, input.files);
+    input.value = '';
+  }
+  protected onSpaceDrop(e: DragEvent): void {
+    e.preventDefault();
+    this.spaceDragOver.set(false);
+    void this.childMultiUpload(this.spaces, this.selectedSpace, this.spaceUploadingMulti, e.dataTransfer?.files ?? null);
+  }
+  protected onSpaceMultiFiles(input: HTMLInputElement): void {
+    void this.childMultiUpload(this.spaces, this.selectedSpace, this.spaceUploadingMulti, input.files);
     input.value = '';
   }
   /** Shared multi-image upload into a child row's gallery (variants AND add-ons). */
@@ -1911,6 +1986,16 @@ export class ItemEditComponent {
     const cur = this.selectedAddonRow()?.images ?? [];
     const rest = cur.filter((i) => i.url !== img.url).map((i) => ({ ...i, is_hero: false }));
     this.patchAddonImages([{ ...img, is_hero: true }, ...rest]);
+  }
+  // Generic image handlers over any (rows, sel) pair — so bundle parts + spaces share the SAME
+  // drawer image section as variants/add-ons (Liam 2026-12-03), no per-list copies.
+  protected onChildImagesChange(rows: WritableSignal<PackageRow[]>, sel: WritableSignal<number>, imgs: GalleryImage[]): void {
+    this.patchChildImages(rows, sel(), imgs.map((img, idx) => ({ ...img, is_hero: idx === 0 })));
+  }
+  protected onChildSetCover(rows: WritableSignal<PackageRow[]>, sel: WritableSignal<number>, img: GalleryImage): void {
+    const cur = rows()[sel()]?.images ?? [];
+    const rest = cur.filter((i) => i.url !== img.url).map((i) => ({ ...i, is_hero: false }));
+    this.patchChildImages(rows, sel(), [{ ...img, is_hero: true }, ...rest]);
   }
   protected onRemoveImage(): void {
     // Drop the current cover from the gallery; the next image (if any) becomes
