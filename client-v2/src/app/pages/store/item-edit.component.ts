@@ -1326,7 +1326,11 @@ export class ItemEditComponent {
     // Bronze/Silver/Gold are nonsense as spaces, Liam 2026-11-25): it seeds no rows, so
     // "replace" clears to an empty capacity-unit set. The warn below only fires when the user
     // entered real data (a cost/description/image), so swapping unpriced seeds never nags.
-    const willReplaceRows = code === 'single' || code === 'spaces' || seed.rows.length > 0;
+    // 'bundle' clears the packages grid too (Liam 2026-12-03): a bundle authors its parts in the
+    // bundleParts list, never the packages grid — leaving package rows behind made an ex-Package
+    // bundle show stale Bronze/Silver/Gold in the quick-view + cost build-up. (Volume/levels KEEP
+    // their packages — e.g. volume's colour variants are legitimate, so they're not cleared here.)
+    const willReplaceRows = code === 'single' || code === 'spaces' || code === 'bundle' || seed.rows.length > 0;
     if (hasRows && willReplaceRows) {
       const ok = await this.confirm.ask({
         title: 'Change how this is sold?',
@@ -1751,6 +1755,14 @@ export class ItemEditComponent {
         select: meta.select === 'multi' ? 'multi' : 'one',
         soldAs: soldAsOk ? (soldAsRaw as SellModeCode) : '',
       });
+      // A BUNDLE never carries package/variant rows. A legacy item switched from a package style
+      // into bundle before the clear-on-switch fix can still hold stale variants (Bronze/Silver/Gold);
+      // drop them so they don't show in the quick-view / cost build-up. The next save deletes the
+      // server-side variant children via persistChildren(empty) (Liam 2026-12-03). Scoped to bundle,
+      // so volume's legitimate colour variants are untouched.
+      if (soldAsOk && (soldAsRaw as SellModeCode) === 'bundle') {
+        this.packages.set([]);
+      }
       return item;
     },
   });
