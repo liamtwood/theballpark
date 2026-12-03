@@ -8,6 +8,9 @@ export interface CategoryInfo {
   name: string;
   tagline: string | null;
   iconName: string | null;
+  /** categories.type — hire | buy | service | internal | venue (null/absent on unset nodes).
+   *  Drives category-aware editor presets (e.g. Venue → the Venue sell-mode). */
+  type?: string | null;
   isActive: boolean;
   sortOrder: number | null;
   /** Live count of active items in the category. */

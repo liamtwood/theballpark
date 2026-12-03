@@ -72,7 +72,7 @@ const SELECT_CATEGORIES = `
        %ITEM_SCOPE%
      GROUP BY cr.root_id
   )
-  SELECT c.id, c.name, c.tagline, c.icon_name, (c.status = 'active') AS is_active, c.sort_order,
+  SELECT c.id, c.name, c.tagline, c.icon_name, c.type, (c.status = 'active') AS is_active, c.sort_order,
          COALESCE(cc.n, 0) AS item_count
     FROM categories c
     LEFT JOIN cat_counts cc ON cc.root_id = c.id
@@ -87,6 +87,7 @@ function toCategory(row) {
     name: row.name,
     tagline: row.tagline,
     iconName: row.icon_name,
+    type: row.type ?? null,
     isActive: !!row.is_active,
     sortOrder: row.sort_order === null ? null : Number(row.sort_order),
     count: Number(row.item_count ?? 0),
@@ -144,7 +145,7 @@ router.get('/component-categories', async (_req, res, next) => {
         ORDER BY ch.sort_order NULLS LAST, ch.name`
     );
     res.json(r.rows.map((c) => ({
-      id: c.id, name: c.name, tagline: c.tagline, iconName: c.icon_name,
+      id: c.id, name: c.name, tagline: c.tagline, iconName: c.icon_name, type: null,
       isActive: c.status === 'active', sortOrder: c.sort_order, count: 0,
     })));
   } catch (err) { next(err); }
@@ -595,7 +596,7 @@ router.get('/items', async (req, res, next) => {
                         'cost', ch.base_price, 'unit', ch.unit, 'serves', ch.serves, 'timeUnit', ch.time_unit,
                         'attributes', ch.attributes, 'images', ch.images, 'type', ch.type
                       ) ORDER BY ch.sort_order NULLS LAST, ch.created_at), '[]'::json)
-                 FROM items ch WHERE ch.parent_item_id = i.id AND ch.type IN ('variant', 'addon') AND ch.deleted_at IS NULL) AS children,
+                 FROM items ch WHERE ch.parent_item_id = i.id AND ch.type IN ('variant', 'addon', 'bundle', 'space') AND ch.deleted_at IS NULL) AS children,
               COUNT(*) OVER() AS total
          FROM items i
          -- Cross-org: the supplier name/city come from supplier_directory — the owner-run
@@ -608,7 +609,14 @@ router.get('/items', async (req, res, next) => {
          LEFT JOIN categories c ON c.id = i.category_id
          LEFT JOIN LATERAL public.category_top(i.category_id) ct ON true
         WHERE ${where.join(' AND ')}
-        ORDER BY i.name ASC
+        -- Order by the TOP category's sort_order first (Liam 2026-12-02): the grid
+        -- groups the loaded page into category sections, and PAGE_SIZE pagination
+        -- meant a name-ordered stream put whichever low-sort category happened to
+        -- land on page 1 first (Prop before Venue). Ordering by category sort makes
+        -- the sections appear in the deliberate taxonomy order (Venue → … ) and stay
+        -- contiguous across pages; within a category, by item name. (A single-category
+        -- filter shares one top, so it falls through to the name sort as before.)
+        ORDER BY ct.sort_order ASC NULLS LAST, i.name ASC
         LIMIT $${vals.length - 1} OFFSET $${vals.length}`,
       vals
     );
