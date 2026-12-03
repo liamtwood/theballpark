@@ -505,7 +505,11 @@ router.get('/items', async (req, res, next) => {
     if (parent) {
       vals.push(parent);
       where.push(`i.parent_item_id = (SELECT id FROM items WHERE (id::text = $${vals.length} OR bpin = $${vals.length}) AND deleted_at IS NULL LIMIT 1)`);
-      where.push(`i.type IN ('variant', 'addon')`);
+      // Children shown when drilling a parent (Liam 2026-12-03): variants, add-ons and spaces for
+      // everyone; bundle PARTS only in a management context (My Shop / admin) — they're part of the
+      // bundle, not individually browsable in the public marketplace. Components are never drilled
+      // (they're estimate-only, surfaced in the cost build-up).
+      where.push(managementContext ? `i.type IN ('variant', 'addon', 'space', 'bundle')` : `i.type IN ('variant', 'addon', 'space')`);
     } else {
       where.push(`i.parent_item_id IS NULL`);
     }
