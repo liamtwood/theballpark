@@ -176,24 +176,28 @@ const WHATS_HOT = "What's Hot";
                         {{ primaryLabel(p) }}@if (p.subs?.length) { <lucide-icon class="bp-sellpill__caret" name="chevron-down" [size]="13" /> }
                       </button>
                     }
-                    @if (venueCategory() && !sellPrimariesExpanded()) {
-                      <!-- Venue category: just the Venue option; » reveals the other sell modes (Liam 2026-12-03). -->
+                    @if (collapsedHidden().length) {
+                      <!-- Advanced sell modes tuck behind the » (Liam 2026-12-04): Venue shows only
+                           Venue; Hire/Buy/Service tuck Venue + Many Options. » reveals the rest. -->
                       <button type="button" class="inline-flex items-center px-1.5 text-2xl leading-none text-muted transition-colors hover:text-[var(--theme-accent)]" (click)="sellPrimariesExpanded.set(true)" aria-label="Show all sell modes"><span aria-hidden="true">»</span></button>
                     }
                   </div>
                   @if (sellHint()) { <p class="bp-sellhint">{{ sellHint() }}</p> }
                   @if (activeSubs().length) {
+                    <div class="text-sm font-semibold text-text mt-3 mb-1.5">{{ subLead() }}</div>
                     <div class="bp-sellsub">
-                      <span class="bp-sellsub__lead">{{ subLead() }}</span>
                       @for (s of activeSubs(); track s.label) {
                         <button type="button" class="bp-sellpill bp-sellpill--sub" [class.bp-sellpill--on]="subActive(s)" (click)="selectSub(s)">{{ s.label }}</button>
                       }
                     </div>
+                    @if (activeSubHint()) { <p class="bp-sellhint bp-sellhint--sub">{{ activeSubHint() }}</p> }
                   }
                   <!-- pV2-STORE-SELLMODE-UX-01 — Package styles show their seeded options as
-                       removable pills (prune with ✕); every table mode gets a Configure button
-                       that jumps to the mode's tab to price/photograph (Liam 2026-12-02). -->
+                       removable pills (prune with ✕). No Configure button — the tab bar + the COST
+                       note ("Set a price for each … on the … tab") point to the pricing tab
+                       (Liam 2026-12-04). -->
                   @if (activePrimary() === 'package') {
+                    <div class="text-sm font-semibold text-text mt-3 mb-1.5">{{ styleTitle() }}</div>
                     <div class="bp-optpills">
                       @for (p of packages(); track $index) {
                         @if (p.name.trim()) {
@@ -204,15 +208,6 @@ const WHATS_HOT = "What's Hot";
                           </span>
                         }
                       }
-                      <button type="button" class="bp-sellpill bp-sellpill--sub" (click)="setTab('options')">
-                        <lucide-icon name="sliders-horizontal" [size]="13" /> Configure
-                      </button>
-                    </div>
-                  } @else if (optionsTabActive()) {
-                    <div class="bp-optpills">
-                      <button type="button" class="bp-sellpill bp-sellpill--sub" (click)="setTab('options')">
-                        <lucide-icon name="sliders-horizontal" [size]="13" /> Configure {{ pricingTabLabel() }}
-                      </button>
                     </div>
                   }
                 </div>
@@ -230,7 +225,7 @@ const WHATS_HOT = "What's Hot";
                 @if (soldAs() !== 'spaces') {
                 <div class="bp-qv-spec">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> {{ soldAs() === 'bundle' ? 'Bundle Cost' : 'Cost' }}</span>
+                    <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> {{ soldAs() === 'bundle' ? bundleTypeLabel() : 'Cost' }}</span>
                     <div class="flex items-center gap-2">
                       @if (isEdit && showBaseCost()) {
                         @if (estimateTotal() !== null) {
@@ -248,8 +243,10 @@ const WHATS_HOT = "What's Hot";
                     <p class="bp-caption text-secondary mt-1">Set the price on the <strong class="text-text">Volume pricing</strong> tab.</p>
                   } @else if (pricingMode() === 'each' && usesPackageStyle()) {
                     <p class="bp-caption text-secondary mt-1">Set a price for each <strong class="text-text">{{ packagesMeta().label || 'style' }}</strong> on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
+                  } @else if (soldAs() === 'bundle' && !bundleLockDefault()) {
+                    <p class="bp-caption text-secondary mt-1">Set costs on the <strong class="text-text">{{ bundleTypeLabel() }}</strong> tab.</p>
                   }
-                  <div class="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div class="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <!-- Pricing model (orthogonal to the sell mode): drives whether the base
                          cost shows (uniform) or moves to the tiers/style table (volume/each)
                          (Liam 2026-12-04, pV2-STORE-PRICING-MODE-01). -->
@@ -437,7 +434,7 @@ const WHATS_HOT = "What's Hot";
               </button>
               @if (sectionOpen('extras')) {
               <!-- Cascading Selector / Volume summaries — on the Options tab (Liam 2026-12-02). -->
-              @if (tab() === 'options' && (soldAs() === 'levels' || pricingMode() === 'volume')) {
+              @if (tab() === 'options' && (soldAs() === 'levels' || pricingMode() === 'volume' || priceTiers().length > 0)) {
               <div class="mt-4 grid grid-cols-1 gap-3">
                 <!-- Variants / Option Levels (multi-dimension matrix: base + upcharges).
                      Levels only — a Single package is one price, no variants (Liam 2026-11-25). -->
@@ -462,7 +459,7 @@ const WHATS_HOT = "What's Hot";
 
                 <!-- Volume pricing — volume mode only; edited inline on this tab (Liam 2026-12-03,
                      was a dialog). One price with quantity-break discounts: a tier per band. -->
-                @if (pricingMode() === 'volume') {
+                @if (pricingMode() === 'volume' || priceTiers().length > 0) {
                 <div class="bp-qv-spec">
                   <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing</span>
                   <p class="bp-caption text-secondary mt-1">A tier per quantity band — Min to Max quantity and the unit price at that band. Leave Max blank for "and above".</p>
@@ -487,7 +484,7 @@ const WHATS_HOT = "What's Hot";
               </div>
               }
 
-              @if (tab() === 'options' && soldAs() === 'bundle') {
+              @if (tab() === 'options' && (soldAs() === 'bundle' || bundleParts().length > 0)) {
               <!-- Bundle parts = the item's type='bundle' children — a SEPARATE list from the
                    Add-ons tab (type='addon'). These auto-prefill the shopper's cart; LOCK fixes a
                    part's quantity (it is NOT the cart-vs-optional switch). Optional extras live on
@@ -512,7 +509,7 @@ const WHATS_HOT = "What's Hot";
                   label="part"
                   presentation="picklist"
                   [showColor]="false"
-                  [showCost]="true"
+                  [showCost]="!bundleLockDefault()"
                   [currencySuffix]="currencySuffix()"
                   [unitOptions]="unitOptions()"
                   [timeUnitOptions]="timeUnitOptions()"
@@ -552,7 +549,7 @@ const WHATS_HOT = "What's Hot";
                 </ng-template>
               </div>
               }
-              @if (tab() === 'options' && soldAs() === 'spaces') {
+              @if (tab() === 'options' && (soldAs() === 'spaces' || spaces().length > 0)) {
               <!-- pV2-STORE-SPACES-01 — spaces/rooms = type='space' children, a cart group
                    (multi-pick): same shared grid + reconcile as add-ons/bundle, different type.
                    Each room is a pick-and-quantity line in the shopper's cart. Label +
@@ -609,7 +606,7 @@ const WHATS_HOT = "What's Hot";
                 </ng-template>
               </div>
               }
-              @if (tab() === 'options' && soldAs() !== 'single' && soldAs() !== 'volume' && soldAs() !== 'levels' && soldAs() !== 'bundle' && soldAs() !== 'spaces') {
+              @if (tab() === 'options' && soldAs() !== 'levels' && soldAs() !== 'bundle' && soldAs() !== 'spaces' && (usesPackageStyle() || packages().length > 0)) {
               <!-- pV2-STORE-PACKAGES-01 — the composition editor: chips + per-row form,
                    seeded by "How is this sold?" above. One mechanism for packages / options /
                    sizes / spaces. (Package + Volume shows this with free-pick/no-cost — Piece B.) -->
@@ -959,10 +956,18 @@ export class ItemEditComponent {
   ] as const;
   protected readonly tab = signal<'listing' | 'options' | 'addons' | 'details' | 'classify'>('listing');
   protected setTab(k: 'listing' | 'options' | 'addons' | 'details' | 'classify'): void { this.tab.set(k); }
-  /** The Options tab is hidden when a plain Single item has no table to configure — but a
-   *  Single item priced by VOLUME still needs its tab for the quantity-break tiers
-   *  (pV2-STORE-PRICING-MODE-01, Liam 2026-12-04). */
-  protected readonly optionsTabActive = computed(() => this.soldAs() !== 'single' || this.pricingMode() === 'volume');
+  /** The Options tab is hidden when a plain Single item has no table to configure. It shows for
+   *  the current mode (anything but plain Single) OR whenever stranded data exists — volume tiers,
+   *  variants, bundle parts or spaces left behind by a sell-mode switch. We never auto-clear on
+   *  switch; instead we keep the data reachable so the author can sort it out, never boxed into a
+   *  corner where it's invisible here yet still renders in the marketplace (Liam 2026-12-04). */
+  protected readonly optionsTabActive = computed(() =>
+    this.soldAs() !== 'single'
+    || this.pricingMode() === 'volume'
+    || this.packages().length > 0
+    || this.bundleParts().length > 0
+    || this.spaces().length > 0
+    || this.priceTiers().length > 0);
   protected readonly visibleTabs = computed(() => this.TABS.filter((t) => t.key !== 'options' || this.optionsTabActive()));
   /** If the Options tab is showing but the mode no longer has a table, fall back to Listing. */
   private readonly _optionsTabGuard = effect(() => {
@@ -1207,16 +1212,32 @@ export class ItemEditComponent {
   protected readonly categoryType = computed(() =>
     canonicalCategoryType((this.categoriesRes.value() ?? []).find((c) => c.id === this.form().category_id)?.type),
   );
-  /** A Venue category collapses the "How is this sold?" row to just Venue + » (Liam 2026-12-03). */
-  protected readonly venueCategory = computed(() => this.categoryType() === 'venue');
   /** A Catering category — the Bundle reads as a "Set Menu" built from menu items (Liam 2026-12-03). */
   protected readonly cateringCategory = computed(() => this.categoryType() === 'catering');
-  /** The primaries to show: profile-hidden ones drop out (e.g. Catering hides Venue + Many
-   *  Options); a Venue category shows only Venue until the » reveals the rest. */
+  /** Which primaries are tucked behind the » — reachable on expand, not removed (Liam 2026-12-04).
+   *  A profile sets its own collapsePrimaries (Venue → show only Venue; Buy → hide only Venue);
+   *  Catering fully HIDES Venue + Many Options via hidePrimaries, so nothing is left to collapse;
+   *  every other category (Hire/Service/…) tucks Venue + Many Options behind the ». */
+  private readonly collapsedKeys = computed<string[]>(() => {
+    const prof = this.sellProfile();
+    if (prof.collapsePrimaries) return prof.collapsePrimaries;
+    if (prof.hidePrimaries?.length) return [];
+    return ['venue', 'levels'];
+  });
+  /** The collapsed primaries still hidden right now: none when expanded, and the ACTIVE primary
+   *  always stays visible (so an existing Many-Options item keeps showing Many Options). */
+  protected readonly collapsedHidden = computed<string[]>(() => {
+    if (this.sellPrimariesExpanded()) return [];
+    const active = this.activePrimary();
+    return this.collapsedKeys().filter((k) => k !== active);
+  });
+  /** The primaries to show: profile-hidden ones drop out entirely (e.g. Catering hides Venue +
+   *  Many Options); collapsed ones tuck behind the » until it's expanded. */
   protected readonly visiblePrimaries = computed(() => {
     const hide = this.sellProfile().hidePrimaries;
     let list = hide?.length ? this.sellPrimaries.filter((p) => !hide.includes(p.key)) : this.sellPrimaries;
-    if (this.venueCategory() && !this.sellPrimariesExpanded()) list = list.filter((p) => p.key === 'venue');
+    const hidden = this.collapsedHidden();
+    if (hidden.length) list = list.filter((p) => !hidden.includes(p.key));
     return list;
   });
   // pV2-STORE-SELLMODE-UX-01 — the compact selector groups the eight codes into FIVE
@@ -1224,7 +1245,7 @@ export class ItemEditComponent {
   // differ only in seeded option NAMES — sell-modes.ts); Venue = spaces. Volume is an
   // orthogonal Options pill. A primary applies its default code; the derived helpers
   // below drive highlight / hint / the "priced per …" note. Pure presentation.
-  protected readonly sellPrimaries: { key: string; label: string; hint: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string }[] }[] = [
+  protected readonly sellPrimaries: { key: string; label: string; hint: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; hint?: string }[] }[] = [
     { key: 'single', label: 'Single', hint: 'One offering at one price', code: 'single' },
     { key: 'package', label: 'Package', hint: 'Pick one — good/better/best, sizes, or your own list', code: 'tiers',
       subs: [
@@ -1236,8 +1257,8 @@ export class ItemEditComponent {
       ] },
     { key: 'bundle', label: 'Bundle', hint: 'A base plus its parts, sold as one', code: 'bundle',
       subs: [
-        { code: 'bundle', label: 'Fixed', lock: true },
-        { code: 'bundle', label: 'Custom', lock: false },
+        { code: 'bundle', label: 'Fixed Price', lock: true, hint: 'Pick several items and set their quantities — sold together for one fixed price.' },
+        { code: 'bundle', label: 'Custom', lock: false, hint: 'Pick several items; the shopper chooses how many of each, and we total each item\'s cost.' },
       ] },
     { key: 'venue', label: 'Venue', hint: 'For venues with rooms or areas to book', code: 'spaces',
       subs: [
@@ -1253,19 +1274,44 @@ export class ItemEditComponent {
    *  Catering: Menu Item / Tier+Size packages / Set Menu (Fixed Price · À la carte); no Venue/Many Options. */
   private readonly sellProfiles: Record<string, {
     hidePrimaries?: string[];
+    collapsePrimaries?: string[];                        // tuck behind the » (reachable on expand); omit = default Venue + Many Options
     primaryLabels?: Record<string, string>;
     subLeads?: Record<string, string>;
     onlySubs?: Record<string, string[]>;                // keep ONLY these sub labels (matched on the default label)
     subLabels?: Record<string, Record<string, string>>; // default label → shown label
+    styleSeed?: { label: string; rows: string[] };      // Package style: name + preset rungs (e.g. Staffing → Experience Level: Junior…Lead)
   }> = {
+    // Venue: show only the Venue primary; the » reveals the rest (Liam 2026-12-04).
+    venue: { collapsePrimaries: ['single', 'package', 'bundle', 'levels'] },
     catering: {
       hidePrimaries: ['venue', 'levels'],
       primaryLabels: { single: 'Menu Item', bundle: 'Set Menu' },
       subLeads: { bundle: 'Type' },
       onlySubs: { package: ['Tier', 'Size'] },
       subLabels: {
-        bundle: { Fixed: 'Fixed Price', Custom: 'À la carte' },
+        bundle: { Custom: 'À la carte' }, // Fixed Price is the base label now; Catering renames Custom
       },
+    },
+    // Hire/Buy/Service: a Custom bundle reads as "Mix & Match" (Liam 2026-12-04). Hire + Service
+    // tuck Venue + Many Options behind the » (the default); Buy shows Many Options, tucking only Venue.
+    hire: { subLabels: { bundle: { Custom: 'Mix & Match' } } },
+    buy: { collapsePrimaries: ['venue'], subLabels: { bundle: { Custom: 'Mix & Match' } } },
+    // Service (Set Build): day/person rates, packages (bronze/silver/gold) and service
+    // bundles; same standard shape as Hire. Unit defaults to Time (per day) in applyCategoryPreset.
+    service: { subLabels: { bundle: { Custom: 'Mix & Match' } } },
+    // Staffing (Liam 2026-12-04): sells three ways only — Single · Staff · Crew (Venue + Many
+    // Options hidden). "Staff" = the Package primary showing one style, "Level", seeded with the
+    // Junior→Lead rungs (pick one, each its own rate); "Level" also names the pricing tab. "Crew"
+    // = a Bundle of roles: a Fixed Crew (one price) or a Custom Crew (shopper picks qty, we total).
+    staffing: {
+      hidePrimaries: ['venue', 'levels'],
+      primaryLabels: { package: 'Staff', bundle: 'Crew' },
+      onlySubs: { package: ['Tier'] },
+      subLabels: {
+        package: { Tier: 'Level' },
+        bundle: { 'Fixed Price': 'Fixed Crew', Custom: 'Custom Crew' },
+      },
+      styleSeed: { label: 'Level', rows: ['Junior', 'Standard', 'Senior', 'Lead'] },
     },
   };
   /** The active category's sell-mode profile (empty when its type has none). */
@@ -1293,6 +1339,12 @@ export class ItemEditComponent {
   }
   /** The Pricing dropdown LABEL: "Cost of Colours / Tiers" for a styled item, else "Pricing" (Liam 2026-12-04). */
   protected readonly pricingLabel = computed(() => this.usesPackageStyle() ? `Cost of ${this.packagesMeta().label || 'Style'}s` : 'Pricing');
+  /** The chips-row title = the picked style, pluralised (Colour → Colours). Follows the group
+   *  label, which selectSub names from the style (Liam 2026-12-04). */
+  protected readonly styleTitle = computed<string>(() => {
+    const l = this.packagesMeta().label || 'Option';
+    return /s$/i.test(l) ? l : l + 's';
+  });
   /** The Pricing dropdown options — short + clear (Liam 2026-12-04): All Same · All Different · Volume. */
   protected readonly pricingOptions = computed<EditFieldOption[]>(() => {
     if (this.usesPackageStyle()) return [
@@ -1306,7 +1358,10 @@ export class ItemEditComponent {
    *  (one price). Hidden for volume (tiers) and 'each' (per-style) (Liam 2026-12-04). */
   protected readonly showBaseCost = computed(() => {
     const s = this.soldAs();
-    if (s === 'levels' || s === 'bundle') return true;
+    if (s === 'levels') return true;
+    // A Fixed-Price set menu has one base cost; an À la carte bundle is priced from the parts
+    // the customer picks, so it has no base (Liam 2026-12-04).
+    if (s === 'bundle') return this.bundleLockDefault();
     return this.pricingMode() === 'uniform';
   });
   /** Show the Pricing dropdown? Single + package styles only (levels/bundle/venue/spaces price their own way). */
@@ -1356,6 +1411,12 @@ export class ItemEditComponent {
     if (relabel) subs = subs.map((s) => ({ ...s, label: relabel[s.label] ?? s.label }));
     return subs;
   });
+  /** The tip for the active SUB (e.g. Fixed Price / Custom), shown below the type pills when they
+   *  pick one (Liam 2026-12-04). Only subs that carry a hint show one. */
+  protected readonly activeSubHint = computed<string>(() => {
+    const active = this.activeSubs().find((s) => this.subActive(s));
+    return active?.hint ?? '';
+  });
   /** The one-line hint for the current selection. */
   protected readonly sellHint = computed<string>(() => {
     if (this.soldAs() === 'volume') return 'One price with quantity-break discounts for larger quantities.';
@@ -1375,7 +1436,7 @@ export class ItemEditComponent {
     const override = primary ? this.sellProfile().subLeads?.[primary] : undefined;
     if (override) return override;
     switch (primary) {
-      case 'package': return 'Which style?';
+      case 'package': return 'Style';
       case 'venue': return 'Spaces';
       case 'bundle': return 'Parts';
       case 'single': return 'Pricing';
@@ -1391,7 +1452,7 @@ export class ItemEditComponent {
   }
   /** Pick a sub. Switches mode if the code differs, then applies the sub's config — multi-pick
    *  (Venue) or the lock default (Bundle, re-stamped onto existing parts). */
-  protected selectSub(s: { code: SellModeCode; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string }): void {
+  protected selectSub(s: { code: SellModeCode; label?: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string }): void {
     const apply = (): void => {
       if (s.select) this.patchPackagesMeta({ select: s.select });
       if (s.lock !== undefined) {
@@ -1403,6 +1464,13 @@ export class ItemEditComponent {
       // unit yet, so a supplier's own choice isn't overwritten on a re-click.
       if (s.unit && !this.form().unit) this.patch({ unit: s.unit });
       if (s.timeUnit && !this.form().time_unit) this.patch({ time_unit: s.timeUnit });
+      // Picking a package STYLE names the group, so the chips read "Colours" and the Cost dropdown
+      // "Cost of Colours" — not the generic "Packages" (Liam 2026-12-04). Only overwrites a default/
+      // style label, never a custom name the supplier typed. Custom keeps whatever's there.
+      if (this.activePrimary() === 'package' && s.label && s.label !== 'Custom'
+          && ['Package', '', 'Tier', 'Size', 'Colour', 'Shape'].includes(this.packagesMeta().label)) {
+        this.patchPackagesMeta({ label: s.label });
+      }
     };
     if (this.soldAs() !== s.code) void this.applySellMode(s.code).then(apply);
     else apply();
@@ -1412,6 +1480,15 @@ export class ItemEditComponent {
   protected readonly parentPriced = computed(() => ['single', 'volume', 'levels', 'bundle'].includes(this.soldAs()));
   /** The noun for the "priced per …" note when the parent has no price. */
   protected readonly childPriceNoun = computed(() => (this.soldAs() === 'spaces' ? 'space' : 'option'));
+  /** The active Bundle "Type" label (Fixed / Custom), with the category-type relabel applied
+   *  (Catering: Fixed Price / À la carte). Drives the bundle Cost heading + tab name so they
+   *  read as the Type, not the generic "Bundle" (Liam 2026-12-04). */
+  protected readonly bundleTypeLabel = computed<string>(() => {
+    const subs = this.sellPrimaries.find((p) => p.key === 'bundle')?.subs ?? [];
+    const active = subs.find((s) => s.lock === this.bundleLockDefault());
+    const base = active?.label ?? 'Bundle';
+    return this.sellProfile().subLabels?.['bundle']?.[base] ?? base;
+  });
   /** The pricing tab + section label, named for HOW the item is sold (Liam 2026-12-02):
    *  Packages / Bundle / Spaces / Option Levels / Volume, else Pricing. */
   protected readonly pricingTabLabel = computed<string>(() => {
@@ -1420,10 +1497,15 @@ export class ItemEditComponent {
     // tab). Styled items still author their styles there too (Liam 2026-12-04).
     if (this.pricingMode() === 'volume') return 'Volume pricing';
     switch (this.soldAs()) {
-      case 'tiers': case 'sizes': case 'custom': return 'Packages';
+      // A named package style titles its own tab (Staffing → "Level"); generic/placeholder
+      // labels fall back to "Packages" (Liam 2026-12-04).
+      case 'tiers': case 'sizes': case 'custom': {
+        const l = this.packagesMeta().label;
+        return l && l !== 'Package' && l !== 'Option' ? l : 'Packages';
+      }
       case 'colours': return 'Colours';
       case 'shapes': return 'Shapes';
-      case 'bundle': return 'Bundle';
+      case 'bundle': return this.bundleTypeLabel();
       case 'spaces': return 'Spaces';
       case 'levels': return 'Many Options';
       case 'volume': return 'Volume pricing';
@@ -1470,12 +1552,18 @@ export class ItemEditComponent {
       });
       if (!ok) return;
     }
-    this.packagesMeta.set({ ...seed.meta, soldAs: code });
+    // A category profile can preset a Package style's name + rungs (e.g. Staffing → "Experience
+    // Level": Junior/Standard/Senior/Lead), so picking Staff seeds that ladder instead of the
+    // generic Bronze/Silver/Gold (Liam 2026-12-04). Only for the package-style codes.
+    const styleSeed = ['tiers', 'sizes', 'colours', 'shapes', 'custom'].includes(code)
+      ? this.sellProfile().styleSeed : undefined;
+    this.packagesMeta.set({ ...seed.meta, soldAs: code, ...(styleSeed ? { label: styleSeed.label } : {}) });
     // Bundle authors its PARTS as add-on child rows in the grid — flip the Add Ons
     // presentation to the picklist grid so the supplier builds parts there.
     if (code === 'bundle') this.addonsMeta.update((m) => ({ ...m, presentation: 'picklist' }));
     if (willReplaceRows) {
-      this.packages.set(seed.rows.map((r) => ({ name: r.name, description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit: seed.rowUnit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: r.color ?? '' })));
+      const rows = styleSeed ? styleSeed.rows.map((name) => ({ name, color: '' })) : seed.rows;
+      this.packages.set(rows.map((r) => ({ name: r.name, description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit: seed.rowUnit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: r.color ?? '' })));
       this.selectedPackage.set(0);
     }
     this.scheduleSave();
@@ -1685,6 +1773,23 @@ export class ItemEditComponent {
     if (type === 'venue' && this.activePrimary() !== 'venue') {
       const venue = this.sellPrimaries.find((p) => p.key === 'venue');
       if (venue) this.selectPrimary(venue);
+    }
+    // Hire/Rent: things are rented per time, so default the unit to time (Liam 2026-12-04). Only
+    // when the item has no unit yet — never stomp a supplier's own pick on a re-select.
+    if (type === 'hire' && !this.form().unit) {
+      this.patch({ unit: 'time', time_unit: this.form().time_unit || 'day' });
+    }
+    // Buy/Sell: products are sold per item, so default the unit to each (Liam 2026-12-04).
+    if (type === 'buy' && !this.form().unit) {
+      this.patch({ unit: 'each' });
+    }
+    // Catering: priced per head, so default the unit to per guest (Liam 2026-12-04).
+    if (type === 'catering' && !this.form().unit) {
+      this.patch({ unit: 'per_guest' });
+    }
+    // Service / Staffing (Set Build, crews): day/person rates, so default the unit to Time (per day).
+    if ((type === 'service' || type === 'staffing') && !this.form().unit) {
+      this.patch({ unit: 'time', time_unit: this.form().time_unit || 'day' });
     }
   }
   protected async onSubL2(id: string): Promise<void> {

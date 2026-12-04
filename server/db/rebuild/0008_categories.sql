@@ -24,6 +24,12 @@ create table public.categories (
   tagline       text,
   org_id        uuid not null references public.orgs(id),   -- = Ballpark root for the shared tree
   status        text not null default 'active' check (status in ('new','active','retired')),
+  -- Economic class of the TOP-LEVEL category: hire | buy | service | staffing |
+  -- internal | venue | catering. Set on top-levels only; a child inherits its
+  -- top-level's type via the category_top walk (0068). Drives the displayed badge
+  -- and the default sell-mode profile + unit on the Listing page (e.g. staffing →
+  -- Single/Staff/Crew). NULL = inherit from parent.
+  type          text check (type is null or type in ('hire','buy','service','staffing','internal','venue','catering')),
   created_at timestamptz not null default now(), created_by uuid references public.users(id),
   updated_at timestamptz not null default now(), updated_by uuid references public.users(id),
   deleted_at timestamptz, deleted_by uuid references public.users(id),
