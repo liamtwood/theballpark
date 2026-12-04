@@ -71,6 +71,11 @@ interface PackagesMeta {
   presentation: 'buttons' | 'picklist'; // buyer sees chips (buttons) or a dropdown (picklist)
   select: 'one' | 'multi';             // pick one (built) or multipick (behaviour pending)
   soldAs: SellModeCode | '';           // the chosen "How is this sold?" mode ('' = derive from state)
+  // pV2-STORE-PRICING-MODE-01 (Liam 2026-12-04) — how the item/styles are priced, an ORTHOGONAL
+  // COST choice, not a sell mode: 'uniform' = one price for all styles; 'volume' = quantity-break
+  // tiers (base greys out); 'each' = a price per style (the style grid shows its cost column).
+  // Legacy items carry soldAs='volume'; derivePricing() folds that into pricing='volume'.
+  pricing?: 'uniform' | 'volume' | 'each';
 }
 
 /** The merchandising tag the shopfront's "What's Hot" menu keys on. */
@@ -216,24 +221,18 @@ const WHATS_HOT = "What's Hot";
                      (Liam 2026-12-03). Child-priced (Package/Venue) + Volume show a note; the
                      parent-priced modes (Single / Many Options / Bundle) show the editable
                      Ballpark Cost + Unit. The mode's own table lives on its Options tab. -->
-                @if (!parentPriced()) {
+                @if (soldAs() === 'spaces') {
                 <div class="bp-qv-spec">
                   <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> Cost</span>
                   <p class="bp-body-small text-secondary mt-1">No base price — this item is <strong class="text-text">priced per {{ childPriceNoun() }}</strong>. Set each price on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
                 </div>
                 }
-                @if (soldAs() === 'volume') {
-                <div class="bp-qv-spec">
-                  <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> Cost</span>
-                  <p class="bp-body-small text-secondary mt-1">Priced by <strong class="text-text">volume</strong> — set the quantity-break tiers on the <strong class="text-text">Volume pricing</strong> tab.</p>
-                </div>
-                }
-                @if (soldAs() === 'single' || soldAs() === 'levels' || soldAs() === 'bundle') {
+                @if (soldAs() !== 'spaces') {
                 <div class="bp-qv-spec">
                   <div class="flex items-center justify-between gap-2">
                     <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> {{ soldAs() === 'bundle' ? 'Bundle Cost' : 'Cost' }}</span>
-                    @if (isEdit) {
-                      <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2">
+                      @if (isEdit && showBaseCost()) {
                         @if (estimateTotal() !== null) {
                           <span class="bp-body-small tabular-nums text-secondary">Estimate £{{ estimateTotal() | number: '1.0-0' }}</span>
                         }
@@ -242,10 +241,23 @@ const WHATS_HOT = "What's Hot";
                                 title="Build up the cost from components" aria-label="Open cost build-up" (click)="customizeOpen.set(true)">
                           <lucide-icon name="layers" [size]="16" />
                         </button>
-                      </div>
-                    }
+                      }
+                    </div>
                   </div>
+                  @if (pricingMode() === 'volume') {
+                    <p class="bp-caption text-secondary mt-1">Set the price on the <strong class="text-text">Volume pricing</strong> tab.</p>
+                  } @else if (pricingMode() === 'each' && usesPackageStyle()) {
+                    <p class="bp-caption text-secondary mt-1">Set a price for each <strong class="text-text">{{ packagesMeta().label || 'style' }}</strong> on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
+                  }
                   <div class="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <!-- Pricing model (orthogonal to the sell mode): drives whether the base
+                         cost shows (uniform) or moves to the tiers/style table (volume/each)
+                         (Liam 2026-12-04, pV2-STORE-PRICING-MODE-01). -->
+                    @if (showPricingDropdown()) {
+                      <app-edit-field [label]="pricingLabel()" type="select" density="page" [options]="pricingOptions()" [editing]="editing()" [value]="pricingMode()" (valueChange)="setPricing($event)" />
+                    }
+                    <!-- Base cost only when 'uniform' (one price) — volume uses tiers, 'each' is per-style (Liam 2026-12-04). -->
+                    @if (showBaseCost()) {
                     <div class="flex items-end gap-1">
                       <app-edit-field class="flex-1" [label]="'Ballpark Cost' + currencySuffix()" type="number" density="page" [editing]="editing()" [value]="form().base_price" (valueChange)="patch({ base_price: $event })" />
                       @if (estimateTotal() !== null && editing()) {
@@ -256,6 +268,7 @@ const WHATS_HOT = "What's Hot";
                         </button>
                       }
                     </div>
+                    }
                     <app-edit-field label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="patch({ unit: $event })" />
                     <!-- 3rd column — the unit-driven field: Serves (platter) / Time unit (time)
                          / Size (size). Exactly one, or none for each/per_guest. -->
@@ -424,7 +437,7 @@ const WHATS_HOT = "What's Hot";
               </button>
               @if (sectionOpen('extras')) {
               <!-- Cascading Selector / Volume summaries — on the Options tab (Liam 2026-12-02). -->
-              @if (tab() === 'options' && (soldAs() === 'levels' || soldAs() === 'volume')) {
+              @if (tab() === 'options' && (soldAs() === 'levels' || pricingMode() === 'volume')) {
               <div class="mt-4 grid grid-cols-1 gap-3">
                 <!-- Variants / Option Levels (multi-dimension matrix: base + upcharges).
                      Levels only — a Single package is one price, no variants (Liam 2026-11-25). -->
@@ -449,7 +462,7 @@ const WHATS_HOT = "What's Hot";
 
                 <!-- Volume pricing — volume mode only; edited inline on this tab (Liam 2026-12-03,
                      was a dialog). One price with quantity-break discounts: a tier per band. -->
-                @if (soldAs() === 'volume') {
+                @if (pricingMode() === 'volume') {
                 <div class="bp-qv-spec">
                   <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing</span>
                   <p class="bp-caption text-secondary mt-1">A tier per quantity band — Min to Max quantity and the unit price at that band. Leave Max blank for "and above".</p>
@@ -598,8 +611,8 @@ const WHATS_HOT = "What's Hot";
               }
               @if (tab() === 'options' && soldAs() !== 'single' && soldAs() !== 'volume' && soldAs() !== 'levels' && soldAs() !== 'bundle' && soldAs() !== 'spaces') {
               <!-- pV2-STORE-PACKAGES-01 — the composition editor: chips + per-row form,
-                   seeded by "How is this sold?" above. One mechanism for packages /
-                   options / sizes / spaces. -->
+                   seeded by "How is this sold?" above. One mechanism for packages / options /
+                   sizes / spaces. (Package + Volume shows this with free-pick/no-cost — Piece B.) -->
               <div class="bp-qv-spec mt-4">
                 <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ packagesMeta().label || 'Package' }}</span>
                 <!-- Group config: what it's called + how the buyer picks (pV2-STORE-PACKAGES-01). -->
@@ -610,14 +623,15 @@ const WHATS_HOT = "What's Hot";
                 </div>
                 <!-- Chips (one per package) + Add — the SAME chip the buyer sees.
                      Click a chip to edit that package in the form below (pV2-STORE-VARIANT-CHILDREN-01).
-                     Variants show colour + serves/capacity; cost hides in Volume mode. -->
+                     Variants show colour + serves/capacity; per-style cost shows only when
+                     the Pricing model is "All Different" (pricingMode === 'each'). -->
                 <app-item-children-editor
                   [rows]="packages()"
                   [selectedIndex]="selectedPackage()"
                   label="package"
                   [presentation]="packagesMeta().presentation"
                   [showColor]="true"
-                  [showCost]="soldAs() !== 'volume'"
+                  [showCost]="pricingMode() === 'each'"
                   [currencySuffix]="currencySuffix()"
                   [unitOptions]="unitOptions()"
                   [timeUnitOptions]="timeUnitOptions()"
@@ -945,8 +959,10 @@ export class ItemEditComponent {
   ] as const;
   protected readonly tab = signal<'listing' | 'options' | 'addons' | 'details' | 'classify'>('listing');
   protected setTab(k: 'listing' | 'options' | 'addons' | 'details' | 'classify'): void { this.tab.set(k); }
-  /** The Options tab is hidden when a plain Single item has no table to configure. */
-  protected readonly optionsTabActive = computed(() => this.soldAs() !== 'single');
+  /** The Options tab is hidden when a plain Single item has no table to configure — but a
+   *  Single item priced by VOLUME still needs its tab for the quantity-break tiers
+   *  (pV2-STORE-PRICING-MODE-01, Liam 2026-12-04). */
+  protected readonly optionsTabActive = computed(() => this.soldAs() !== 'single' || this.pricingMode() === 'volume');
   protected readonly visibleTabs = computed(() => this.TABS.filter((t) => t.key !== 'options' || this.optionsTabActive()));
   /** If the Options tab is showing but the mode no longer has a table, fall back to Listing. */
   private readonly _optionsTabGuard = effect(() => {
@@ -1209,11 +1225,7 @@ export class ItemEditComponent {
   // orthogonal Options pill. A primary applies its default code; the derived helpers
   // below drive highlight / hint / the "priced per …" note. Pure presentation.
   protected readonly sellPrimaries: { key: string; label: string; hint: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string }[] }[] = [
-    { key: 'single', label: 'Single', hint: 'One offering at one price', code: 'single',
-      subs: [
-        { code: 'single', label: 'One Cost' },
-        { code: 'volume', label: 'Volume Pricing' },
-      ] },
+    { key: 'single', label: 'Single', hint: 'One offering at one price', code: 'single' },
     { key: 'package', label: 'Package', hint: 'Pick one — good/better/best, sizes, or your own list', code: 'tiers',
       subs: [
         { code: 'tiers', label: 'Tier' },
@@ -1248,11 +1260,10 @@ export class ItemEditComponent {
   }> = {
     catering: {
       hidePrimaries: ['venue', 'levels'],
-      primaryLabels: { bundle: 'Set Menu' },
+      primaryLabels: { single: 'Menu Item', bundle: 'Set Menu' },
       subLeads: { bundle: 'Type' },
       onlySubs: { package: ['Tier', 'Size'] },
       subLabels: {
-        single: { 'One Cost': 'Menu Item' },
         bundle: { Fixed: 'Fixed Price', Custom: 'À la carte' },
       },
     },
@@ -1261,6 +1272,46 @@ export class ItemEditComponent {
   protected readonly sellProfile = computed(() => this.sellProfiles[this.categoryType() ?? ''] ?? {});
   /** A primary's shown label, with any category-type override (e.g. Bundle → "Set Menu"). */
   protected primaryLabel(p: { key: string; label: string }): string { return this.sellProfile().primaryLabels?.[p.key] ?? p.label; }
+  // pV2-STORE-PRICING-MODE-01 — pricing is an orthogonal COST choice, not a sell mode (Liam 2026-12-04).
+  /** The package-STYLE modes (a chosen style dimension: Colour/Size/Tier/Shape/Custom). */
+  protected readonly usesPackageStyle = computed(() =>
+    ['tiers', 'sizes', 'colours', 'shapes', 'custom'].includes(this.soldAs()));
+  /** The effective pricing: an explicit packagesMeta.pricing wins; a legacy soldAs='volume' folds to
+   *  'volume'; else default by shape (a style → per-style 'each', a plain item → 'uniform'). */
+  protected readonly pricingMode = computed<'uniform' | 'volume' | 'each'>(() => {
+    const p = this.packagesMeta().pricing;
+    if (p) return p;
+    if (this.soldAs() === 'volume') return 'volume';
+    return this.usesPackageStyle() ? 'each' : 'uniform';
+  });
+  /** Set the pricing from the COST dropdown. Never stores soldAs='volume' (volume is a pricing
+   *  value now): a legacy volume item moves to soldAs='single' + the chosen pricing. */
+  protected setPricing(mode: string): void {
+    const p = (mode === 'uniform' || mode === 'volume' || mode === 'each') ? mode : 'uniform';
+    if (this.soldAs() === 'volume') this.patchPackagesMeta({ soldAs: 'single', pricing: p });
+    else this.patchPackagesMeta({ pricing: p });
+  }
+  /** The Pricing dropdown LABEL: "Cost of Colours / Tiers" for a styled item, else "Pricing" (Liam 2026-12-04). */
+  protected readonly pricingLabel = computed(() => this.usesPackageStyle() ? `Cost of ${this.packagesMeta().label || 'Style'}s` : 'Pricing');
+  /** The Pricing dropdown options — short + clear (Liam 2026-12-04): All Same · All Different · Volume. */
+  protected readonly pricingOptions = computed<EditFieldOption[]>(() => {
+    if (this.usesPackageStyle()) return [
+      { label: 'All Same', value: 'uniform' },
+      { label: 'All Different', value: 'each' },
+      { label: 'Volume Pricing', value: 'volume' },
+    ];
+    return [{ label: 'One Cost', value: 'uniform' }, { label: 'Volume Pricing', value: 'volume' }];
+  });
+  /** Show the editable base cost? Levels/bundle always; a single/package item only when 'uniform'
+   *  (one price). Hidden for volume (tiers) and 'each' (per-style) (Liam 2026-12-04). */
+  protected readonly showBaseCost = computed(() => {
+    const s = this.soldAs();
+    if (s === 'levels' || s === 'bundle') return true;
+    return this.pricingMode() === 'uniform';
+  });
+  /** Show the Pricing dropdown? Single + package styles only (levels/bundle/venue/spaces price their own way). */
+  protected readonly showPricingDropdown = computed(() =>
+    this.soldAs() === 'single' || this.soldAs() === 'volume' || this.usesPackageStyle());
   /** Bundle sub-mode default (Liam 2026-12-02): Fixed = parts LOCKED (you set the qty, fixed
    *  cost); Custom = parts UNLOCKED (the shopper sets how many of each). Stamped onto the parts. */
   protected readonly bundleLockDefault = signal(true);
@@ -1364,6 +1415,10 @@ export class ItemEditComponent {
   /** The pricing tab + section label, named for HOW the item is sold (Liam 2026-12-02):
    *  Packages / Bundle / Spaces / Option Levels / Volume, else Pricing. */
   protected readonly pricingTabLabel = computed<string>(() => {
+    // Priced by volume → the tab IS the Volume pricing surface, whatever the sell mode
+    // (so the Listing-tab note "Set the price on the Volume pricing tab" points to a real
+    // tab). Styled items still author their styles there too (Liam 2026-12-04).
+    if (this.pricingMode() === 'volume') return 'Volume pricing';
     switch (this.soldAs()) {
       case 'tiers': case 'sizes': case 'custom': return 'Packages';
       case 'colours': return 'Colours';
@@ -1824,11 +1879,24 @@ export class ItemEditComponent {
       const meta = (attrs['packages_meta'] ?? {}) as Partial<PackagesMeta>;
       const soldAsRaw = meta.soldAs;
       const soldAsOk = ALL_SELL_MODES.includes(soldAsRaw as SellModeCode);
+      let soldAsVal: SellModeCode | '' = soldAsOk ? (soldAsRaw as SellModeCode) : '';
+      const pricingRaw = meta.pricing;
+      let pricingVal: 'uniform' | 'volume' | 'each' | undefined =
+        pricingRaw === 'uniform' || pricingRaw === 'volume' || pricingRaw === 'each' ? pricingRaw : undefined;
+      // pV2-STORE-PRICING-MODE-01 (Liam 2026-12-04) — 'volume' is no longer a sell mode; it's the
+      // orthogonal Pricing model. Map a legacy soldAs='volume' onto the pricing flag: an item with
+      // variant rows (e.g. Lush's colours) is a Package priced by volume (colours free, one tier
+      // ladder); a plain one is Single priced by volume.
+      if (!pricingVal && soldAsVal === 'volume') {
+        pricingVal = 'volume';
+        soldAsVal = this.packages().length ? 'colours' : 'single';
+      }
       this.packagesMeta.set({
         label: typeof meta.label === 'string' && meta.label.trim() ? meta.label : 'Package',
         presentation: meta.presentation === 'picklist' ? 'picklist' : 'buttons',
         select: meta.select === 'multi' ? 'multi' : 'one',
-        soldAs: soldAsOk ? (soldAsRaw as SellModeCode) : '',
+        soldAs: soldAsVal,
+        pricing: pricingVal,
       });
       // A BUNDLE never carries package/variant rows. A legacy item switched from a package style
       // into bundle before the clear-on-switch fix can still hold stale variants (Bronze/Silver/Gold);
