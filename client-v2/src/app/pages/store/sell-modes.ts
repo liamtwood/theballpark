@@ -6,7 +6,7 @@
 // earlier category-driven curation: it was a hardcoded name-matched placeholder with a
 // deferred "move to category meta" debt, and the filtering wasn't worth its fragility.
 
-export type SellModeCode = 'single' | 'tiers' | 'sizes' | 'colours' | 'shapes' | 'spaces' | 'custom' | 'volume' | 'levels' | 'bundle';
+export type SellModeCode = 'single' | 'tiers' | 'sizes' | 'colours' | 'shapes' | 'menu' | 'spaces' | 'custom' | 'volume' | 'levels' | 'bundle' | 'build';
 
 export interface SellModeDef {
   code: SellModeCode;
@@ -21,16 +21,18 @@ export const SELL_MODES: Record<SellModeCode, SellModeDef> = {
   sizes:  { code: 'sizes',  label: 'Small, Medium & Large', hint: 'Pick a size' },
   colours:{ code: 'colours', label: 'Colour', hint: 'Pick a colour' },
   shapes: { code: 'shapes', label: 'Shape', hint: 'Pick a shape' },
+  menu:   { code: 'menu', label: 'Menu', hint: 'Pick a menu' },
   spaces: { code: 'spaces', label: 'Spaces', hint: 'For venues with multiple rooms or areas to book' },
   custom: { code: 'custom', label: 'Custom options', hint: 'Build your own list' },
   volume: { code: 'volume', label: 'Volume Pricing', hint: 'One price + bulk discount; pick a colour/size' },
   levels: { code: 'levels', label: 'Option Levels', hint: 'Nest options on a base — pick each; price adds up' },
   bundle: { code: 'bundle', label: 'Bundle', hint: 'A base plus its parts, sold as one — authored in a grid' },
+  build:  { code: 'build', label: 'Build', hint: 'Scope a project in phases/objects; cost each one up in its own estimate — the total is their sum' },
 };
 
 /** Every sell mode, in display order (the "How is this sold?" grid). Offered on every
  *  item regardless of category — the supplier picks the one that fits. */
-export const ALL_SELL_MODES: SellModeCode[] = ['single', 'volume', 'tiers', 'sizes', 'colours', 'shapes', 'levels', 'spaces', 'bundle', 'custom'];
+export const ALL_SELL_MODES: SellModeCode[] = ['single', 'volume', 'tiers', 'sizes', 'colours', 'shapes', 'menu', 'levels', 'spaces', 'bundle', 'build', 'custom'];
 
 /** A starter row for a mode — name + an optional default chip colour. */
 export interface SellModeRow { name: string; color?: string; }
@@ -67,6 +69,9 @@ export function sellModeSeed(code: SellModeCode): SellModeSeed {
       };
     case 'shapes':
       return { meta: { label: 'Shape', presentation: 'buttons', select: 'one' }, rows: [{ name: 'Rectangle' }, { name: 'Square' }, { name: 'Circle' }, { name: 'Oval' }], rowUnit: '' };
+    case 'menu':
+      // Pick-one menu options — a starter set the supplier edits/extends.
+      return { meta: { label: 'Menu', presentation: 'buttons', select: 'one' }, rows: [{ name: 'Chicken' }, { name: 'Vegan' }, { name: 'BBQ' }, { name: 'Street Food' }, { name: 'Gourmet' }], rowUnit: '' };
     case 'spaces':
       // pV2-STORE-SPACES-01 — rooms/areas are a multi-pick CART group (type='space'), so a
       // buyer can book several; authored in their own grid, not the variant/packages one.
@@ -89,6 +94,11 @@ export function sellModeSeed(code: SellModeCode): SellModeSeed {
       // No package-level options — the item itself is the one offering; applySellMode
       // flips the add-ons presentation to the picklist grid so parts are authored there.
       return { meta: { label: 'Package', presentation: 'buttons', select: 'one' }, rows: [], rowUnit: '' };
+    case 'build':
+      // A Build is a project scope: its PARTS are phases/objects (Design, Fabrication, Install…),
+      // authored as child rows in the parts grid, each costed up in its own estimate. The item
+      // total is the sum of the parts' estimates. No package-level options — the scope is the offering.
+      return { meta: { label: 'Scope', presentation: 'picklist', select: 'one' }, rows: [], rowUnit: '' };
     case 'single':
     default:
       return { meta: { label: 'Package', presentation: 'buttons', select: 'one' }, rows: [], rowUnit: '' };

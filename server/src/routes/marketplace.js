@@ -72,7 +72,7 @@ const SELECT_CATEGORIES = `
        %ITEM_SCOPE%
      GROUP BY cr.root_id
   )
-  SELECT c.id, c.name, c.tagline, c.icon_name, c.type, (c.status = 'active') AS is_active, c.sort_order,
+  SELECT c.id, c.name, c.tagline, c.icon_name, (c.status = 'active') AS is_active, c.sort_order,
          COALESCE(cc.n, 0) AS item_count
     FROM categories c
     LEFT JOIN cat_counts cc ON cc.root_id = c.id
@@ -87,7 +87,6 @@ function toCategory(row) {
     name: row.name,
     tagline: row.tagline,
     iconName: row.icon_name,
-    type: row.type ?? null,
     isActive: !!row.is_active,
     sortOrder: row.sort_order === null ? null : Number(row.sort_order),
     count: Number(row.item_count ?? 0),
