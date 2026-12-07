@@ -55,14 +55,18 @@ let RUID = 0;
     }
   `],
   template: `
-    <div class="p-4">
+    <div [class.p-4]="!chromeless()">
       <!-- Back out of the builder without saving (returns to the thread) +
-           the running totals (Customizations / Revised) in the header. -->
+           the running totals (Customizations / Revised) in the header.
+           Hidden wholesale when the host provides its own hero (chromeless). -->
+      @if (!chromeless()) {
       <div class="mb-3 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
         <div class="flex items-center gap-5">
-          <button type="button" class="flex items-center gap-2 bp-body-small text-secondary transition-colors hover:text-text" (click)="cancel.emit()">
-            <lucide-icon name="arrow-left" [size]="16" /> Back to conversation
-          </button>
+          @if (!embedded()) {
+            <button type="button" class="flex items-center gap-2 bp-body-small text-secondary transition-colors hover:text-text" (click)="cancel.emit()">
+              <lucide-icon name="arrow-left" [size]="16" /> Back to conversation
+            </button>
+          }
           <button type="button" class="inline-flex items-center gap-1.5 bp-body-small text-secondary transition-colors hover:text-[var(--theme-accent)]" (click)="replayDemo()">
             <lucide-icon name="circle-help" [size]="15" /> Show me around
           </button>
@@ -78,6 +82,7 @@ let RUID = 0;
           }
         </div>
       </div>
+      }
       <div class="grid grid-cols-1 gap-5">
           <!-- The editable estimate, grouped by category — full width. The
                selected-component editor pops as a dialog (below), not a right rail. -->
@@ -401,6 +406,12 @@ export class CustomizeDialogComponent implements OnInit, OnDestroy {
   readonly itemId = input<string | null>(null);
   protected readonly itemMode = computed(() => !!this.itemId());
   readonly itemName = input<string>('');
+  /** Rendered inline as a first-class tab (Estimate) — hide the "Back to
+   *  conversation" chrome so it doesn't read as a modal. */
+  readonly embedded = input<boolean>(false);
+  /** The host supplies its own page-hero (e.g. the Set Build child-estimate
+   *  drawer) — hide this dialog's own header entirely. */
+  readonly chromeless = input<boolean>(false);
   /** The line's ORIGINAL price (price_ref) — shown as "Original" in the header. */
   readonly originalPrice = input<number | null>(null);
   /** The line's CURRENT (possibly negotiated) total — the base is seeded so that
@@ -425,6 +436,10 @@ export class CustomizeDialogComponent implements OnInit, OnDestroy {
   /** Send New Cost — the confirmed total to send the agent as a new-cost
    *  proposal (the inbox posts the negotiation move). */
   readonly sendCost = output<number>();
+  /** pV2-BUILDUP-03 — the live estimate total, emitted as it changes so an
+   *  embedding host (item-edit Estimate tab / Set Build drawer) can mirror it
+   *  in its own hero without reaching into the dialog. */
+  readonly totalChange = output<number>();
 
   protected readonly showPreview = signal(true);
   /** Item preview hidden for now (a Quick View dialog replaces it, like the
@@ -528,6 +543,12 @@ export class CustomizeDialogComponent implements OnInit, OnDestroy {
     if (this.autosaveKey() === this._lastSavedKey) return;
     this.save(false);
   }
+  /** Mirror the live total to an embedding host as it changes (only once loaded,
+   *  so we don't emit the transient pre-load zero). */
+  private readonly _emitTotal = effect(() => {
+    const total = this.withMargin();
+    if (this.loaded()) this.totalChange.emit(total);
+  });
   ngOnDestroy(): void {
     if (this._autosaveTimer) { clearTimeout(this._autosaveTimer); this._autosaveTimer = null; }
     // Persist a pending edit on close — buildComponents() captures rows

@@ -594,6 +594,9 @@ const saveAddons = (orgId, itemId, addons) => saveChildren(orgId, itemId, addons
 // `lock` flag only fixes their qty. Same reconcile engine, fixed `type` (Liam 2026-11-30).
 const listBundleParts = (orgId, itemId) => listChildren(orgId, itemId, 'bundle');
 const saveBundleParts = (orgId, itemId, parts) => saveChildren(orgId, itemId, parts, 'bundle');
+// pV2-STORE-SPACES-01 — bookable spaces (type='space') for venue items — same reconcile engine.
+const listSpaces = (orgId, itemId) => listChildren(orgId, itemId, 'space');
+const saveSpaces = (orgId, itemId, spaces) => saveChildren(orgId, itemId, spaces, 'space');
 
 async function listOptions(itemId) {
   const r = await pool.query(
@@ -677,4 +680,4 @@ async function applyEdit(existing, data, { defaultStatus }) {
   return result;
 }
 
-module.exports = { getAll, getById, getTagsByCategory, countsByCategory, create, update, softDelete, duplicate, listComponents, saveComponents, listChildren, saveChildren, listVariants, saveVariants, listAddons, saveAddons, listBundleParts, saveBundleParts, listOptions, statusCountsForOrg, createForOrg, applyEdit };
+module.exports = { getAll, getById, getTagsByCategory, countsByCategory, create, update, softDelete, duplicate, listComponents, saveComponents, listChildren, saveChildren, listVariants, saveVariants, listAddons, saveAddons, listBundleParts, saveBundleParts, listSpaces, saveSpaces, listOptions, statusCountsForOrg, createForOrg, applyEdit };

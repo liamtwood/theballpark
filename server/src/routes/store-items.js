@@ -137,6 +137,8 @@ const ChildRowSchema = z.object({
 });
 const ItemVariantsSchema = z.object({ variants: z.array(ChildRowSchema) }).strip();
 const ItemAddonsSchema = z.object({ addons: z.array(ChildRowSchema) }).strip();
+const ItemBundleSchema = z.object({ parts: z.array(ChildRowSchema) }).strip();
+const ItemSpacesSchema = z.object({ spaces: z.array(ChildRowSchema) }).strip();
 
 router.get('/:id/variants', async (req, res, next) => {
   try {
@@ -181,6 +183,52 @@ router.post('/:id/addons', async (req, res, next) => {
     console.log('[store.addons] OK id=%s saved=%s', req.params.id, rows.length);
     res.status(201).json(rows);
   } catch (err) { console.error('[store.addons] ERR id=%s %s', req.params.id, err && (err.stack || err.message || err)); next(err); }
+});
+
+// pV2-STORE-BUNDLE-01 — bundle parts: same engine, `type='bundle'` (client sends { parts }).
+router.get('/:id/bundle', async (req, res, next) => {
+  try {
+    const out = await ItemService.listBundleParts(req.user.org_id, req.params.id);
+    if (out === null) return res.status(404).json({ error: 'Not found' });
+    res.json(out);
+  } catch (err) { next(err); }
+});
+
+router.post('/:id/bundle', async (req, res, next) => {
+  try {
+    const parsed = ItemBundleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      console.warn('[store.bundle] 400 id=%s %s', req.params.id, JSON.stringify(z.flattenError(parsed.error).fieldErrors));
+      return res.status(400).json({ error: 'Invalid input', details: z.flattenError(parsed.error).fieldErrors });
+    }
+    const rows = await ItemService.saveBundleParts(req.user.org_id, req.params.id, parsed.data.parts);
+    if (rows === null) return res.status(404).json({ error: 'Not found' });
+    console.log('[store.bundle] OK id=%s saved=%s', req.params.id, rows.length);
+    res.status(201).json(rows);
+  } catch (err) { console.error('[store.bundle] ERR id=%s %s', req.params.id, err && (err.stack || err.message || err)); next(err); }
+});
+
+// pV2-STORE-SPACES-01 — bookable spaces: same engine, `type='space'` (client sends { spaces }).
+router.get('/:id/spaces', async (req, res, next) => {
+  try {
+    const out = await ItemService.listSpaces(req.user.org_id, req.params.id);
+    if (out === null) return res.status(404).json({ error: 'Not found' });
+    res.json(out);
+  } catch (err) { next(err); }
+});
+
+router.post('/:id/spaces', async (req, res, next) => {
+  try {
+    const parsed = ItemSpacesSchema.safeParse(req.body);
+    if (!parsed.success) {
+      console.warn('[store.spaces] 400 id=%s %s', req.params.id, JSON.stringify(z.flattenError(parsed.error).fieldErrors));
+      return res.status(400).json({ error: 'Invalid input', details: z.flattenError(parsed.error).fieldErrors });
+    }
+    const rows = await ItemService.saveSpaces(req.user.org_id, req.params.id, parsed.data.spaces);
+    if (rows === null) return res.status(404).json({ error: 'Not found' });
+    console.log('[store.spaces] OK id=%s saved=%s', req.params.id, rows.length);
+    res.status(201).json(rows);
+  } catch (err) { console.error('[store.spaces] ERR id=%s %s', req.params.id, err && (err.stack || err.message || err)); next(err); }
 });
 
 router.get('/:id', async (req, res, next) => {

@@ -196,6 +196,21 @@ export class StoreItemService {
   saveAddons(itemId: string, addons: VariantInput[]): Observable<VariantRow[]> {
     return this.api.post<VariantRow[]>(`/api/store/items/${itemId}/addons`, { addons });
   }
+  /** pV2-ADDONS-02 — bundle parts (type='bundle'): the included components of a bundle,
+   *  same engine/shape as variants & add-ons — only the child `type` differs. */
+  getBundleParts(itemId: string): Observable<VariantRow[]> {
+    return this.api.get<VariantRow[]>(`/api/store/items/${itemId}/bundle`);
+  }
+  saveBundleParts(itemId: string, parts: VariantInput[]): Observable<VariantRow[]> {
+    return this.api.post<VariantRow[]>(`/api/store/items/${itemId}/bundle`, { parts });
+  }
+  /** pV2-STORE-SPACES-01 — bookable spaces (type='space') for venue items — same engine. */
+  getSpaces(itemId: string): Observable<VariantRow[]> {
+    return this.api.get<VariantRow[]>(`/api/store/items/${itemId}/spaces`);
+  }
+  saveSpaces(itemId: string, spaces: VariantInput[]): Observable<VariantRow[]> {
+    return this.api.post<VariantRow[]>(`/api/store/items/${itemId}/spaces`, { spaces });
+  }
 
   /** Ballpark-admin moderation (pV2-STORE-01) — cross-org read of any item. */
   getForReview(id: string): Observable<StoreItem> {

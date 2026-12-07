@@ -3,14 +3,14 @@
 // here, so every type check agrees no matter which word a category was tagged with.
 
 /** The canonical category types that drive editor presets (categories.type). */
-export type CategoryType = 'hire' | 'buy' | 'service' | 'staffing' | 'internal' | 'venue' | 'catering';
+export type CategoryType = 'hire' | 'buy' | 'service' | 'staffing' | 'setbuild' | 'internal' | 'venue' | 'catering';
 
 /** Fold a raw categories.type (any case; the 'rent' synonym) to its canonical value.
  *  'rent' → 'hire'; a known type passes through; anything else (incl. null/'') → null. */
 export function canonicalCategoryType(type: string | null | undefined): CategoryType | null {
   const t = (type ?? '').trim().toLowerCase();
   if (t === 'rent' || t === 'hire') return 'hire';
-  if (t === 'buy' || t === 'service' || t === 'staffing' || t === 'internal' || t === 'venue' || t === 'catering') return t;
+  if (t === 'buy' || t === 'service' || t === 'staffing' || t === 'setbuild' || t === 'internal' || t === 'venue' || t === 'catering') return t;
   return null;
 }
 
@@ -26,6 +26,7 @@ export const CATEGORY_TYPE_LABEL: Record<CategoryType, string> = {
   buy: 'Buy',
   service: 'Service',
   staffing: 'Staffing',
+  setbuild: 'Set Build',
   internal: 'Internal',
   venue: 'Venue',
   catering: 'Catering',
