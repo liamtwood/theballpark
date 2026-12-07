@@ -43,6 +43,12 @@ no package rows). In item-edit, gated on `soldAs()==='build'` (not category):
 - QC on localhost :4202 (Liam): pick **Build** on an item → Project scope grid, add phases,
   cost each in its own estimate, confirm the total sums and copies into Ballpark Cost.
 
+## QC iteration (2026-12-07)
+- Removed the verbose Build cost-note line; it falls through to the generic "Set this up on the
+  Build tab." (Liam).
+- Build/bundle/levels cost cell spans the free grid column when there's no Pricing dropdown, so
+  "Ballpark Cost (£)" no longer wraps and the use-estimate button has room (Liam — formatting).
+
 ## Safety net
 - `return/consolidated-green-2026-12-07` (pre-Build green) remains a fallback.
 - `snapshot/2026-12-07-setbuild` @ 30b52bfa holds the old category-driven Set Build if needed.

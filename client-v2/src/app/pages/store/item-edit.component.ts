@@ -246,8 +246,6 @@ const WHATS_HOT = "What's Hot";
                     <p class="bp-caption text-secondary mt-1">Set costs on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
                   } @else if (soldAs() === 'bundle') {
                     <p class="bp-caption text-secondary mt-1">Enter the fixed price for the Bundle.</p>
-                  } @else if (soldAs() === 'build') {
-                    <p class="bp-caption text-secondary mt-1">Scope the build on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab — cost each phase or object up in its own estimate; the total is their sum. Use <lucide-icon name="layers-plus" [size]="13" /> to copy it into the Ballpark Cost.</p>
                   } @else if (optionsTabActive()) {
                     <p class="bp-caption text-secondary mt-1">Set this up on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
                   }
@@ -260,7 +258,10 @@ const WHATS_HOT = "What's Hot";
                     }
                     <!-- Base cost only when 'uniform' (one price) — volume uses tiers, 'each' is per-style (Liam 2026-12-04). -->
                     @if (showBaseCost()) {
-                    <div class="flex items-end gap-1">
+                    <!-- When there's no Pricing dropdown (bundle/build/levels) the cost cell would be a
+                         lone 1/4 track with the use-estimate button squeezing the label onto two lines;
+                         span it across the free column so "Ballpark Cost (£)" sits on one line. -->
+                    <div [class]="showPricingDropdown() ? 'flex items-end gap-1' : 'flex items-end gap-1 lg:col-span-2'">
                       <app-edit-field class="flex-1" [label]="'Ballpark Cost' + currencySuffix()" type="number" density="page" [editing]="editing()" [value]="form().base_price" (valueChange)="patch({ base_price: $event })" />
                       @if (estimateTotal() !== null && editing()) {
                         <button type="button"
