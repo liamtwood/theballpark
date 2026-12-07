@@ -399,6 +399,75 @@
 .bp-sellmode__label { font-weight: 600; font-size: var(--text-sm); line-height: 1.2; }
 .bp-sellmode__hint { font-size: var(--text-xs); color: var(--color-text-secondary); }
 
+/* pV2-STORE-SELLMODE-UX-01 — compact "How is this sold?" selector: primary + sub
+   pills (rounded chips, selected = accent ring), the inline help list, and the
+   seeded-option chips (e.g. the colour list under Package ▸ Colour). */
+.bp-sellpills { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.bp-sellpill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.75rem;
+  border: 1.5px solid var(--color-border-hairline);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.bp-sellpill:hover { border-color: var(--theme-accent); }
+.bp-sellpill--on {
+  border-color: var(--theme-accent);
+  background: color-mix(in srgb, var(--theme-accent) 12%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px var(--theme-accent);
+}
+.bp-sellpill--sub { padding: 0.25rem 0.65rem; font-size: var(--text-xs); }
+.bp-sellpill__caret { color: var(--color-text-secondary); }
+.bp-sellsub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.bp-sellhint { margin-top: 0.4rem; font-size: var(--text-xs); color: var(--color-text-secondary); }
+.bp-sellhint--sub { margin-top: 0.25rem; }
+.bp-sellinfo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 999px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+.bp-sellinfo-btn:hover { color: var(--theme-accent); background: color-mix(in srgb, var(--theme-accent) 10%, transparent); }
+.bp-sellhelp { margin-top: 0.5rem; display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.6rem; }
+.bp-sellhelp dt { font-weight: 600; font-size: var(--text-xs); color: var(--color-text); }
+.bp-sellhelp dd { margin: 0; font-size: var(--text-xs); color: var(--color-text-secondary); }
+.bp-optpills { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.bp-optpill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.55rem 0.25rem 0.6rem;
+  border: 1.5px solid var(--color-border-hairline);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  line-height: 1.2;
+}
+.bp-optpill__sw { width: 0.8rem; height: 0.8rem; border-radius: 999px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+.bp-optpill__x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: color 0.12s ease;
+}
+.bp-optpill__x:hover { color: var(--theme-accent); }
+
 /* pV2-STORE-VARIANT-COLOR-01 — the per-variant button-colour swatch (opens the native
    colour picker; dashed when unset = theme accent). */
 .bp-swatch {
