@@ -12,7 +12,7 @@ import { MarketplaceWorkspaceComponent } from '../marketplace/marketplace-worksp
 import { QuickViewDialogComponent } from '../marketplace/quick-view-dialog.component';
 import { CatalogueGridComponent } from '../../shared/catalogue/catalogue-grid.component';
 import { CategoryStripComponent } from '../../shared/catalogue/category-strip.component';
-import { CatalogueItem, CategoryInfo, SupplierDetail, SupplierSubcategory } from '../../shared/catalogue/catalogue.types';
+import { CategoryInfo, SupplierDetail, SupplierSubcategory } from '../../shared/catalogue/catalogue.types';
 import { StorefrontPanelComponent } from './storefront-panel.component';
 import { OrgProfileEditComponent } from '../settings/profile/org-profile-edit.component';
 import { WebsiteImportPanelComponent } from './website-import-panel.component';
@@ -273,9 +273,9 @@ const WHATS_HOT = "What's Hot";
 
       <!-- Item Quick View — a peek (no add-to-project here; buyers add via the
            card + / the global marketplace). -->
-      <app-quick-view-dialog [item]="quickItem()" [showAdd]="false"
+      <app-quick-view-dialog [item]="store.selectedItem()" [showAdd]="false"
         [canManage]="tab() === 'store' && (isOwner() || isPlatformAdmin())"
-        (close)="quickItem.set(null)" />
+        (close)="store.selectItem(null)" />
       <p-toast position="bottom-right" styleClass="bp-toast" />
     } @else if (detail.error()) {
       <div class="bp-page-body"><p class="bp-body-small text-warn">Supplier not found.</p></div>
@@ -598,11 +598,11 @@ export class SupplierDetailComponent {
       .catch((err) => console.warn('[SupplierDetail] navigation failed', err));
   }
 
-  /** The item whose Quick View dialog is open (null = closed). */
-  protected readonly quickItem = signal<CatalogueItem | null>(null);
-
+  /** Item click → Quick View. URL-is-state (BE-00150): the open item rides the store's
+   *  ?item param (store.selectedItem re-derives it + the grid highlights selectedId), so
+   *  Edit → Back reopens the Quick View it came from. No local signal to lose on nav. */
   protected openQuickView(itemId: string): void {
-    this.quickItem.set(this.store.items().find((i) => i.id === itemId) ?? null);
+    this.store.selectItem(itemId);
   }
 
   /** Drill-down rail: the subcategories of the SELECTED macro, sourced from the

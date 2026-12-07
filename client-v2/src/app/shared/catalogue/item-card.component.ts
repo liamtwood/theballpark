@@ -138,10 +138,10 @@ function pluralise(word: string): string {
         <div class="bp-caption truncate text-secondary">{{ item().parentName }}</div>
       }
       <div class="bp-list-title truncate">{{ item().name }}</div>
-      <!-- First two lines of the description in place of the category chip (Liam 2026-12-07). -->
-      @if (item().description; as desc) {
-        <p class="bp-caption text-secondary mt-1.5 line-clamp-2">{{ desc }}</p>
-      }
+      <!-- First two lines of the description in place of the category chip (Liam 2026-12-07).
+           Always reserve the two-line block (min-h-[2lh]) even when empty, so every card is
+           the same height (Liam 2026-12-07). -->
+      <p class="bp-caption text-secondary mt-1.5 line-clamp-2 min-h-[2lh]">{{ item().description }}</p>
       <!-- Price then unit on its OWN line below (Liam 2026-12-07) — "Cost £4,500" /
            "per day". The supplier line was dropped from the card here. -->
       <div class="mt-2">

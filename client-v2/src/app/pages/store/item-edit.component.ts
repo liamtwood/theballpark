@@ -277,7 +277,7 @@ const WHATS_HOT = "What's Hot";
                          / Size (size). Exactly one, or none for each/per_guest. -->
                     @switch (form().unit) {
                       @case ('platter') {
-                        <app-edit-field label="Serves (guests per unit)" type="number" density="page" [editing]="editing()" [value]="form().serves" (valueChange)="patch({ serves: $event })" />
+                        <app-edit-field label="Serves" type="number" density="page" [editing]="editing()" [value]="form().serves" (valueChange)="patch({ serves: $event })" />
                       }
                       @case ('time') {
                         <app-edit-field label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="editing()" [value]="form().time_unit" (valueChange)="patch({ time_unit: $event })" />
@@ -1354,14 +1354,15 @@ export class ItemEditComponent {
     const l = this.packagesMeta().label || 'Option';
     return /s$/i.test(l) ? l : l + 's';
   });
-  /** The Pricing dropdown options — short + clear (Liam 2026-12-04): All Same · All Different · Volume. */
+  /** The Pricing dropdown options — labels shortened to fit the control (Liam 2026-12-07):
+   *  "All Same" · "Different" · "Volume" (values unchanged — display text only). */
   protected readonly pricingOptions = computed<EditFieldOption[]>(() => {
     if (this.usesPackageStyle()) return [
       { label: 'All Same', value: 'uniform' },
-      { label: 'All Different', value: 'each' },
-      { label: 'Volume Pricing', value: 'volume' },
+      { label: 'Different', value: 'each' },
+      { label: 'Volume', value: 'volume' },
     ];
-    return [{ label: 'One Cost', value: 'uniform' }, { label: 'Volume Pricing', value: 'volume' }];
+    return [{ label: 'One Cost', value: 'uniform' }, { label: 'Volume', value: 'volume' }];
   });
   /** Show the editable base cost? Levels/bundle always; a single/package item only when 'uniform'
    *  (one price). Hidden for volume (tiers) and 'each' (per-style) (Liam 2026-12-04). */

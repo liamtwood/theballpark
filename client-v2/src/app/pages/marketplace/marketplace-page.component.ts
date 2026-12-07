@@ -6,7 +6,6 @@ import { PageConfigService } from '../../core/config/page-config.service';
 import { AddToProjectDialogComponent, AddToProjectItem } from './add-to-project-dialog.component';
 import { AddToActiveProjectDialogComponent } from './add-to-active-project-dialog.component';
 import { QuickViewDialogComponent, QuickAddEvent } from './quick-view-dialog.component';
-import { CatalogueItem } from '../../shared/catalogue/catalogue.types';
 import { PageHeroComponent } from '../../shell/page-hero/page-hero.component';
 import { CategoryStripComponent } from '../../shared/catalogue/category-strip.component';
 import { CatalogueGridComponent } from '../../shared/catalogue/catalogue-grid.component';
@@ -149,10 +148,10 @@ import { BulkActionBarComponent } from '../../shared/catalogue/bulk-action-bar.c
     <!-- Quick View — opens on item click. "Add to ballpark" is a buyer action,
          so it only shows for agencies (suppliers browse but can't add). -->
     <app-quick-view-dialog
-      [item]="quickItem()"
+      [item]="store.selectedItem()"
       [showAdd]="isAgent()"
       [canManage]="store.isManagementView()"
-      (close)="quickItem.set(null)"
+      (close)="store.selectItem(null)"
       (add)="onQuickAdd($event)"
     />
 
@@ -192,18 +191,17 @@ export class MarketplacePageComponent {
   /** Buyer actions (Add to ballpark) are agency-only; suppliers browse. */
   protected readonly isAgent = computed(() => this.auth.user()?.activeOrgType === 'agency');
 
-  /** The item whose Quick View dialog is open (null = closed). */
-  protected readonly quickItem = signal<CatalogueItem | null>(null);
-
   /** The item whose "Add to project" picker is open (null = closed). */
   protected readonly pickItem = signal<AddToProjectItem | null>(null);
 
   /** The live-project add-in-flight (item + project) — opens the active-add dialog. */
   protected readonly activeAdd = signal<{ projectId: string; item: AddToProjectItem } | null>(null);
 
-  /** Item click → Quick View dialog (replaces the right-rail selection). */
+  /** Item click → Quick View dialog. URL-is-state (BE-00150): the open item rides the
+   *  store's ?item param (store.selectedItem re-derives it), so Edit → Back reopens the
+   *  Quick View it came from. No local signal to lose on navigation. */
   protected openQuickView(itemId: string): void {
-    this.quickItem.set(this.store.items().find((i) => i.id === itemId) ?? null);
+    this.store.selectItem(itemId);
   }
 
   /** "…" on a card → select ONLY that item so the bulk action bar pulls up for it alone. */
@@ -216,7 +214,7 @@ export class MarketplacePageComponent {
    *  (Variant selection carries in the in-project flow; the global picker path
    *  threading it through is a follow-up — pV2-STORE-VARIANTS-UPCHARGE-01.) */
   protected onQuickAdd(e: QuickAddEvent): void {
-    this.quickItem.set(null);
+    this.store.selectItem(null);
     this.openPicker(e.id);
   }
 
