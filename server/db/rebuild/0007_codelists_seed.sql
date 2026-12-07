@@ -362,7 +362,7 @@ insert into public.reference_codelists (name, type, family, default_code) values
 insert into public.reference_codelist_values (codelist_id, code, label, symbol, sort_order, is_active) values
   ((select id from public.reference_codelists where name='item_attribute'), 'size', 'Size', null, 1, true);
 
--- item_unit (ballpark, family=unit) — 25 values
+-- item_unit (ballpark, family=unit) — 26 values
 insert into public.reference_codelists (name, type, family, default_code) values ('item_unit', 'ballpark', 'unit', 'each');
 insert into public.reference_codelist_values (codelist_id, code, label, symbol, sort_order, is_active) values
   ((select id from public.reference_codelists where name='item_unit'), 'head', 'Head', null, 1, false),
@@ -389,7 +389,8 @@ insert into public.reference_codelist_values (codelist_id, code, label, symbol, 
   ((select id from public.reference_codelists where name='item_unit'), 'load', 'Load', null, 16, false),
   ((select id from public.reference_codelists where name='item_unit'), 'pallet', 'Pallet', null, 17, false),
   ((select id from public.reference_codelists where name='item_unit'), 'cbm', 'Cubic Metres', 'm³', 18, false),
-  ((select id from public.reference_codelists where name='item_unit'), 'table', 'Table', null, 19, false);
+  ((select id from public.reference_codelists where name='item_unit'), 'table', 'Table', null, 19, false),
+  ((select id from public.reference_codelists where name='item_unit'), 'phase', 'Phase', null, 20, true);
 insert into public.reference_codelist_consumers (codelist_id, consumer_table, consumer_column) values ((select id from public.reference_codelists where name='item_unit'), 'items', 'unit');
 
 -- membership_status (system, family=status) — 3 values

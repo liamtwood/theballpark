@@ -5,7 +5,7 @@ import { LucideAngularModule } from 'lucide-angular';
 import { EditFieldComponent, EditFieldOption } from '../../shared/edit-field/edit-field.component';
 import { MdHelpComponent } from '../../shared/md-help.component';
 import { DrawerComponent } from '../../shared/drawer/drawer.component';
-import { DescribeGroupsComponent, GroupMap } from './describe-groups.component';
+import { GroupMap } from './describe-groups.component';
 import { GalleryImage } from '../../core/media/media.types';
 
 /** One authored child-item row (a variant/package OR an add-on). The two are the same
@@ -43,7 +43,7 @@ export interface ChildRow {
 @Component({
   selector: 'app-item-children-editor',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, LucideAngularModule, EditFieldComponent, MdHelpComponent, DrawerComponent, DescribeGroupsComponent, NgTemplateOutlet],
+  imports: [FormsModule, LucideAngularModule, EditFieldComponent, MdHelpComponent, DrawerComponent, NgTemplateOutlet],
   template: `
     <!-- Two presentations of the SAME rows (Liam 2026-11-28): "buttons" = chips with the form
          stacked below; "picklist" = a scannable GRID with the form as a docked sidebar that
@@ -59,7 +59,7 @@ export interface ChildRow {
               @if (showColor()) { <span class="bp-children-grid__ctr">Col</span> }
               <span>Name</span>
               <span>Qty</span>
-              @if (showCost()) { <span>Cost{{ currencySuffix() }}</span> }
+              @if (showCost()) { <span class="bp-children-grid__costhead">Cost{{ currencySuffix() }}@if (estimateEdit()) { <lucide-icon name="layers" [size]="12" /> }</span> }
               <span>Unit</span>
               <span>Specify</span>
               <span class="bp-children-grid__ctr">Lock</span>
@@ -91,9 +91,20 @@ export interface ChildRow {
                        (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
                        (input)="emitAt($index, 'qty', $any($event.target).value)" />
                 @if (showCost()) {
-                  <input type="text" inputmode="decimal" class="bp-cell bp-cell--money" [value]="moneyField(r.cost)" placeholder="—"
-                         (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
-                         (input)="emitAt($index, 'cost', stripMoney($any($event.target).value))" />
+                  <span class="bp-children-grid__cost">
+                    <input type="text" inputmode="decimal" class="bp-cell bp-cell--money" [value]="moneyField(r.cost)" placeholder="—"
+                           (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
+                           (input)="emitAt($index, 'cost', stripMoney($any($event.target).value))" />
+                    @if (estimateEdit()) {
+                      <!-- Build up THIS row's cost from its own estimate (the 3-level nest):
+                           opens the child item's cost build-up for the correct child. -->
+                      <button type="button" class="bp-children-grid__estbtn" title="Build up this cost from an estimate"
+                              aria-label="Open estimate build-up"
+                              (click)="$event.stopPropagation(); openEstimate.emit($index)">
+                        <lucide-icon name="layers" [size]="14" />
+                      </button>
+                    }
+                  </span>
                 }
                 <select class="bp-cell bp-cell--select" [ngModel]="r.unit"
                         (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
@@ -227,15 +238,10 @@ export interface ChildRow {
           <textarea class="bp-store-textarea mt-1" rows="4" [ngModel]="r.description" (ngModelChange)="patch('description', $event)" placeholder="What's included…"></textarea>
         </div>
 
-        <!-- Per-part Details (Liam 2026-11-28) — BPIN + Lead Time + the shared describe-groups,
-             so a bundle part can be described like a full item. -->
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          @if (r.bpin) {
-            <app-edit-field label="Ballpark ID (BPIN)" density="page" [editing]="true" [readonlyAlways]="true" [mono]="true" [value]="r.bpin" />
-          }
-          <app-edit-field label="Lead Time (days)" type="number" density="page" [editing]="true" [value]="r.leadTime" (valueChange)="patch('leadTime', $event)" />
-        </div>
-        <app-describe-groups [groups]="r.groups" (groupsChange)="patchGroups.emit($event)" />
+        <!-- Per-part Details (BPIN + Lead Time + the 5 describe-groups) are HIDDEN for children
+             (Liam 2026-12-02): a child is a full item in its own right, so its attributes are
+             edited by opening its card in the shop — not re-authored inline here. The grid keeps
+             name/cost/unit/specify; the drawer keeps images + description. -->
 
         @if (!isGrid()) {
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -306,6 +312,16 @@ export interface ChildRow {
       /* All data fields left-justified (Liam 2026-11-28); digits stay tabular for alignment. */
       .bp-cell--num { text-align: left; font-variant-numeric: tabular-nums; }
       .bp-cell--money { text-align: left; font-variant-numeric: tabular-nums; }
+      /* Set Build scope — cost cell pairs the money input with a "build up" layers button;
+         the header gets a small layers glyph so the column reads as estimate-driven. */
+      .bp-children-grid__costhead { display: inline-flex; align-items: center; gap: 0.3rem; }
+      .bp-children-grid__cost { display: inline-flex; align-items: center; gap: 0.2rem; min-width: 0; }
+      .bp-children-grid__estbtn {
+        display: inline-flex; align-items: center; justify-content: center; flex: none;
+        width: 1.6rem; height: 1.6rem; border-radius: 0.4rem; border: 1px solid transparent;
+        color: var(--color-text-muted); background: transparent; cursor: pointer;
+      }
+      .bp-children-grid__estbtn:hover { border-color: var(--color-border-hairline); color: var(--theme-accent); background: var(--color-accent-soft, color-mix(in srgb, var(--theme-accent) 12%, transparent)); }
       .bp-cell--select { appearance: none; -webkit-appearance: none; cursor: pointer; color: var(--color-text-secondary); }
       .bp-children-grid__swatch {
         display: inline-flex; align-items: center; justify-content: center; position: relative;
@@ -344,6 +360,9 @@ export class ItemChildrenEditorComponent {
    *  mode. The unit-driven "specify" field shows for ALL children (Liam 2026-11-25). */
   readonly showColor = input<boolean>(true);
   readonly showCost = input<boolean>(true);
+  /** Set Build scope only — the cost is built up from the child's OWN estimate, so each
+   *  row shows a layers button that opens that child's cost build-up (Liam 2026-12-04). */
+  readonly estimateEdit = input<boolean>(false);
   readonly currencySuffix = input<string>('');
   readonly unitOptions = input<EditFieldOption[]>([]);
   readonly timeUnitOptions = input<EditFieldOption[]>([]);
@@ -357,6 +376,8 @@ export class ItemChildrenEditorComponent {
 
   readonly selectRow = output<number>();
   readonly add = output<void>();
+  /** Open the estimate build-up for the row at this index (Set Build scope). */
+  readonly openEstimate = output<number>();
   readonly remove = output<number>();
   /** Edit a field of the SELECTED row — the host applies it at `selectedIndex`. */
   readonly patchRow = output<{ key: keyof ChildRow; value: string }>();
@@ -403,7 +424,7 @@ export class ItemChildrenEditorComponent {
     if (this.showColor()) cols.push('2.6rem');       // Colour (first)
     cols.push('minmax(0, 1.6fr)');                   // Name
     cols.push('4rem');                               // Qty
-    if (this.showCost()) cols.push('5.5rem');        // Cost
+    if (this.showCost()) cols.push(this.estimateEdit() ? '7.75rem' : '5.5rem');  // Cost (+layers btn in scope)
     cols.push('minmax(0, 1fr)', 'minmax(0, 1fr)');   // Unit · Specify
     cols.push('2.75rem');                            // Lock
     cols.push('2.5rem');                             // Edit (opens the drawer)

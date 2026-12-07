@@ -85,7 +85,7 @@ create table public.items (
   description   text,
   status        text not null default 'new'
                   check (status in ('new','active','retired')),  -- item_status (system; mirrors code constant)
-  type          text check (type is null or type in ('variant','addon','component')),  -- was `kind`; bucket-1; dormant
+  type          text check (type is null or type in ('variant','addon','component','bundle','space')),  -- was `kind`; bucket-1; variant/addon/component/bundle/space child rows (pV2-STORE-BUNDLE-01, pV2-STORE-SPACES-01)
   org_id        uuid not null references public.orgs(id),        -- exclusive supplier owner
 
   -- classification (ONE home node at any depth; no subcategory axis)

@@ -231,11 +231,15 @@ const WHATS_HOT = "What's Hot";
                         @if (estimateTotal() !== null) {
                           <span class="bp-body-small tabular-nums text-secondary">Estimate £{{ estimateTotal() | number: '1.0-0' }}</span>
                         }
-                        <button type="button"
-                                class="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-input)] text-muted transition-colors hover:bg-fill hover:text-[var(--theme-accent)]"
-                                title="Build up the cost from components" aria-label="Open cost build-up" (click)="customizeOpen.set(true)">
-                          <lucide-icon name="layers" [size]="16" />
-                        </button>
+                        <!-- Complex Scope builds its cost up in the Scope grid, not a component
+                             overlay, so hide the build-up opener there (Liam 2026-12-07). -->
+                        @if (!(categoryType() === 'setbuild' && soldAs() === 'bundle')) {
+                          <button type="button"
+                                  class="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-input)] text-muted transition-colors hover:bg-fill hover:text-[var(--theme-accent)]"
+                                  title="Build up the cost from components" aria-label="Open cost build-up" (click)="customizeOpen.set(true)">
+                            <lucide-icon name="layers" [size]="16" />
+                          </button>
+                        }
                       }
                     </div>
                   </div>
@@ -291,6 +295,19 @@ const WHATS_HOT = "What's Hot";
             }
           </div>
 
+          }
+
+          @if (tab() === 'estimate') {
+            <!-- Set Build Single Item — the cost build-up (Labor/Hire/Materials → total) as a
+                 first-class tab, embedded (no "Back to conversation"). The build-up runs off a
+                 saved item id, so show a prompt until the item is first saved. -->
+            <div class="bp-card bp-edit-section">
+              @if (estimateId()) {
+                <app-customize-dialog [itemId]="estimateId()!" [itemName]="form().name" [embedded]="true" />
+              } @else {
+                <p class="bp-body-small text-muted">Add a name to save this task first — then build up its estimate here.</p>
+              }
+            </div>
           }
 
           @if (tab() === 'details') {
@@ -491,12 +508,8 @@ const WHATS_HOT = "What's Hot";
                    the Add-ons tab. Same shared grid + catalogue picker as add-ons, different
                    signal/type (pV2-STORE-BUNDLE-01, Liam 2026-11-30). -->
               <div class="bp-qv-spec mt-4">
-                <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ cateringCategory() ? 'Set Menu' : 'Bundle Parts' }}</span>
-                @if (cateringCategory()) {
-                  <p class="bp-caption text-secondary mt-1">Add many items from your menu (or new items) and set how many of each — these make up the set menu. Lock an item to fix its quantity. Optional extras go on the Extras tab.</p>
-                } @else {
-                  <p class="bp-caption text-secondary mt-1">Add the items this bundle includes and set how many of each — these are auto-added to the shopper's cart. Lock a part to fix its quantity. Optional extras go on the Extras tab.</p>
-                }
+                <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ bundlePartsLabel() }}</span>
+                <p class="bp-caption text-secondary mt-1">{{ bundlePartsHint() }}</p>
                 <div class="mt-3 flex justify-end">
                   <button type="button" class="bp-btn-outline bp-body-small" (click)="partPickerOpen.set(true)">
                     <lucide-icon name="layers" [size]="14" /> {{ cateringCategory() ? 'Add from your menu' : 'Add from catalogue' }}
@@ -509,12 +522,14 @@ const WHATS_HOT = "What's Hot";
                   label="part"
                   presentation="picklist"
                   [showColor]="false"
-                  [showCost]="!bundleLockDefault()"
+                  [showCost]="!bundleLockDefault() || categoryType() === 'setbuild'"
+                  [estimateEdit]="categoryType() === 'setbuild'"
                   [currencySuffix]="currencySuffix()"
                   [unitOptions]="unitOptions()"
                   [timeUnitOptions]="timeUnitOptions()"
                   [sizeOptions]="sizeOptions()"
                   (selectRow)="selectedBundlePart.set($event)"
+                  (openEstimate)="openChildEstimate($event)"
                   (add)="addChild(bundleParts, selectedBundlePart, '', bundleLockDefault())"
                   (remove)="removeChild(bundleParts, selectedBundlePart, $event)"
                   (patchRow)="patchChild(bundleParts, selectedBundlePart(), $event.key, $event.value)"
@@ -906,7 +921,9 @@ const WHATS_HOT = "What's Hot";
     @if (customizeOpen() && itemId) {
       <div class="fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface">
         <div class="relative shrink-0">
-          <app-page-hero align="block" [title]="'Estimate for ' + (form().name || 'this item')" subtitle="Cost build-up" />
+          <app-page-hero align="block" [title]="'Estimate for ' + (form().name || 'this item')" subtitle="Cost build-up"
+                         [rightEyebrow]="itemEstimateLive() != null ? 'Total' : ''"
+                         [rightTitle]="itemEstimateLive() != null ? gbp(itemEstimateLive()!) : ''" />
           <button type="button" (click)="customizeOpen.set(false)" aria-label="Close estimate"
                   class="absolute right-6 top-6 inline-flex h-9 w-9 items-center justify-center rounded-full text-muted transition-colors hover:bg-fill hover:text-text">
             <lucide-icon name="x" [size]="20" />
@@ -921,8 +938,39 @@ const WHATS_HOT = "What's Hot";
           <app-customize-dialog
             [itemId]="itemId"
             [itemName]="form().name"
+            [chromeless]="true"
+            (totalChange)="itemEstimateLive.set($event)"
             (cancel)="closeEstimate()"
             (saved)="closeEstimate()" />
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Set Build scope — the SAME full-screen cost build-up, but opened for a specific
+         scope child (phase/object) off its own child id. On close we reload the parts so the
+         scope table's Cost column reflects any change the build-up made to that child. -->
+    @if (childEstimateId()) {
+      <div class="fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface">
+        <div class="relative shrink-0">
+          <app-page-hero align="block" [title]="'Estimate for ' + (childEstimateName() || 'this part')" subtitle="Cost build-up"
+                         [rightEyebrow]="childEstimateLive() != null ? 'Total' : ''"
+                         [rightTitle]="childEstimateLive() != null ? gbp(childEstimateLive()!) : ''" />
+          <button type="button" (click)="closeChildEstimate()" aria-label="Close estimate"
+                  class="absolute right-6 top-6 inline-flex h-9 w-9 items-center justify-center rounded-full text-muted transition-colors hover:bg-fill hover:text-text">
+            <lucide-icon name="x" [size]="20" />
+          </button>
+        </div>
+        <div class="min-h-0 flex-1 overflow-y-auto">
+          <div class="bp-page-body--workspace pb-12">
+            <app-customize-dialog
+              [itemId]="childEstimateId()!"
+              [itemName]="childEstimateName()"
+              [embedded]="true"
+              [chromeless]="true"
+              (totalChange)="childEstimateLive.set($event)"
+              (cancel)="closeChildEstimate()"
+              (saved)="closeChildEstimate()" />
           </div>
         </div>
       </div>
@@ -950,12 +998,13 @@ export class ItemEditComponent {
   protected readonly TABS = [
     { key: 'listing', label: 'Listing' },
     { key: 'options', label: 'Options' },
+    { key: 'estimate', label: 'Estimate' },
     { key: 'addons', label: 'Extras' },
     { key: 'details', label: 'Details' },
     { key: 'classify', label: 'Classify' },
   ] as const;
-  protected readonly tab = signal<'listing' | 'options' | 'addons' | 'details' | 'classify'>('listing');
-  protected setTab(k: 'listing' | 'options' | 'addons' | 'details' | 'classify'): void { this.tab.set(k); }
+  protected readonly tab = signal<'listing' | 'options' | 'estimate' | 'addons' | 'details' | 'classify'>('listing');
+  protected setTab(k: 'listing' | 'options' | 'estimate' | 'addons' | 'details' | 'classify'): void { this.tab.set(k); }
   /** The Options tab is hidden when a plain Single item has no table to configure. It shows for
    *  the current mode (anything but plain Single) OR whenever stranded data exists — volume tiers,
    *  variants, bundle parts or spaces left behind by a sell-mode switch. We never auto-clear on
@@ -968,10 +1017,19 @@ export class ItemEditComponent {
     || this.bundleParts().length > 0
     || this.spaces().length > 0
     || this.priceTiers().length > 0);
-  protected readonly visibleTabs = computed(() => this.TABS.filter((t) => t.key !== 'options' || this.optionsTabActive()));
-  /** If the Options tab is showing but the mode no longer has a table, fall back to Listing. */
+  /** The Estimate tab (the cost build-up) is a first-class tab for a Set Build Single Item — a
+   *  bespoke deliverable priced by its own component build-up (Labor/Hire/Materials → total).
+   *  A Project (bundle) prices per-phase instead, so no top-level Estimate tab. Needs a saved id. */
+  protected readonly estimateId = computed(() => this.itemId ?? this.createdId());
+  protected readonly estimateTabActive = computed(() =>
+    this.categoryType() === 'setbuild' && this.soldAs() === 'single');
+  protected readonly visibleTabs = computed(() => this.TABS.filter((t) =>
+    (t.key !== 'options' || this.optionsTabActive())
+    && (t.key !== 'estimate' || this.estimateTabActive())));
+  /** If a conditional tab is showing but its content no longer applies, fall back to Listing. */
   private readonly _optionsTabGuard = effect(() => {
     if (this.tab() === 'options' && !this.optionsTabActive()) this.tab.set('listing');
+    if (this.tab() === 'estimate' && !this.estimateTabActive()) this.tab.set('listing');
   });
 
   /** pV2-STORE-PACKAGES-01 — presentation follows the option count (Liam 2026-12-03):
@@ -999,14 +1057,61 @@ export class ItemEditComponent {
     params: () => (this.isEdit && this.itemId ? { id: this.itemId, r: this.estimateReload() } : undefined),
     loader: ({ params }) => firstValueFrom(this.store.getComponents(params.id)),
   });
-  /** The %-aware roll-up of the item's components (null when there's no build-up). */
+  /** The %-aware roll-up of the item's components (null when there's no build-up). For a Set
+   *  Build Complex Scope the "estimate" IS the scope itself — the sum of its phases/objects — so
+   *  the Cost row's inline total + "use the estimate" button offer that sum, exactly as a single
+   *  item offers its component build-up. They still type their own From £ or pull it in (Liam 2026-12-07). */
   protected readonly estimateTotal = computed(() => {
+    if (this.categoryType() === 'setbuild' && this.soldAs() === 'bundle') {
+      const parts = this.bundleParts();
+      if (!parts.length) return null;
+      return estimateTotal(parts.map((p) => ({ cost: Number(p.cost) || 0, qty: Number(p.qty) || 1, unit: p.unit ?? '' })));
+    }
     const comps = this.componentsRes.value()?.components ?? [];
     if (!comps.length) return null;
     return estimateTotal(comps.map((c) => ({ cost: c.base_price, qty: c.quantity, unit: c.unit })));
   });
   /** Close the build-up panel and refresh the inline estimate total. */
-  protected closeEstimate(): void { this.customizeOpen.set(false); this.estimateReload.update((v) => v + 1); }
+  protected closeEstimate(): void { this.customizeOpen.set(false); this.itemEstimateLive.set(null); this.estimateReload.update((v) => v + 1); }
+
+  // Set Build scope — the SAME build-up opened for a specific scope child (phase/object)
+  // off its own child id, so each phase is costed up in its own estimate (Liam 2026-12-04).
+  protected readonly childEstimateId = signal<string | null>(null);
+  protected readonly childEstimateName = signal<string>('');
+  /** Live build-up totals mirrored out of the chromeless estimate panels → shown in each
+   *  overlay's page-hero right meta (so the hero owns the Total, like the edit page). */
+  protected readonly childEstimateLive = signal<number | null>(null);
+  protected readonly itemEstimateLive = signal<number | null>(null);
+  /** House GBP for the hero meta — whole £, thousands-separated. */
+  protected gbp(n: number): string { return '£' + Math.round(n).toLocaleString('en-GB'); }
+  /** Open the scope row's own estimate build-up. The child must be saved first (the panel
+   *  runs off a persisted item id) — prompt if it isn't yet. */
+  protected openChildEstimate(index: number): void {
+    const row = this.bundleParts()[index];
+    if (!row) return;
+    if (!row.id) {
+      this.toast.add({ severity: 'info', summary: 'Save first', detail: 'Save the custom build, then build up this part’s estimate.' });
+      return;
+    }
+    this.childEstimateLive.set(null);
+    this.childEstimateName.set(row.name?.trim() || 'this part');
+    this.childEstimateId.set(row.id);
+  }
+  /** Close the scope child's build-up and reload the parts so the Cost column reflects it. */
+  protected closeChildEstimate(): void {
+    this.childEstimateId.set(null);
+    this.childEstimateLive.set(null);
+    void this.reloadBundleParts();
+  }
+  /** Re-fetch the bundle/scope children so a child's updated cost shows in the grid. */
+  private async reloadBundleParts(): Promise<void> {
+    if (!this.itemId) return;
+    try {
+      const kids = await firstValueFrom(this.store.getBundleParts(this.itemId));
+      this.hadBundleRows.set(kids.length > 0);
+      this.bundleParts.set(kids.map((v) => this.childToPackageRow(v)));
+    } catch { /* keep the current rows on a transient failure */ }
+  }
   /** Copy the current estimate into Ballpark Cost (one-shot — NOT a live link).
    *  patch() debounce-saves it like any field edit. */
   protected useEstimate(): void {
@@ -1279,6 +1384,10 @@ export class ItemEditComponent {
     subLeads?: Record<string, string>;
     onlySubs?: Record<string, string[]>;                // keep ONLY these sub labels (matched on the default label)
     subLabels?: Record<string, Record<string, string>>; // default label → shown label
+    subHints?: Record<string, Record<string, string>>;  // default label → shown hint (overrides the base sub's)
+    // Inject sub-pills a primary has none of in the base list (e.g. Set Build Single Item →
+    // Sell / Hire, which only flip the unit). Replaces that primary's subs for this type.
+    subsByPrimary?: Record<string, { code: SellModeCode; label: string; unit?: string; timeUnit?: string; byUnit?: boolean; forceUnit?: boolean; hint?: string }[]>;
     styleSeed?: { label: string; rows: string[] };      // Package style: name + preset rungs (e.g. Staffing → Experience Level: Junior…Lead)
   }> = {
     // Venue: show only the Venue primary; the » reveals the rest (Liam 2026-12-04).
@@ -1312,6 +1421,27 @@ export class ItemEditComponent {
         bundle: { 'Fixed Price': 'Fixed Crew', Custom: 'Custom Crew' },
       },
       styleSeed: { label: 'Level', rows: ['Junior', 'Standard', 'Senior', 'Lead'] },
+    },
+    // Set Build (Liam 2026-12-04): a bespoke build sold two ways — Single Item (one deliverable,
+    // priced by its own cost build-up on the Estimate tab) or Custom Build (a Bundle of locked
+    // phases: Pre-Production, Sofa, Install…, each phase built up on its own Estimate). Package /
+    // Venue / Many Options hidden; Bundle defaults to a fixed (locked) set of all-included phases.
+    setbuild: {
+      hidePrimaries: ['package', 'venue', 'levels'],
+      primaryLabels: { single: 'Single Item', bundle: 'Custom Build' },
+      // Single Item is a finished prop they offer in the marketplace — Sell it (per each) or
+      // Hire it (per day). Both pills ONLY flip the unit; nothing else changes (Liam 2026-12-07).
+      subsByPrimary: {
+        single: [
+          { code: 'single', label: 'Sell', unit: 'each', byUnit: true, forceUnit: true, hint: 'Sold outright — priced per item.' },
+          { code: 'single', label: 'Hire', unit: 'time', timeUnit: 'day', byUnit: true, forceUnit: true, hint: 'Hired out — priced per day.' },
+        ],
+      },
+      // Custom Build is always a fixed scope of phases — drop the unlocked "Custom" sub and
+      // relabel the remaining one "Complex Scope" (Liam 2026-12-07).
+      onlySubs: { bundle: ['Fixed Price'] },
+      subLabels: { bundle: { 'Fixed Price': 'Complex Scope' } },
+      subHints: { bundle: { 'Fixed Price': 'For complex projects with multiple phases and items to develop, you can scope the project and create a separate estimate for each item and phase.' } },
     },
   };
   /** The active category's sell-mode profile (empty when its type has none). */
@@ -1403,12 +1533,20 @@ export class ItemEditComponent {
    *  (e.g. Catering packages = Tier/Size only; Bundle subs = Fixed Price / À la carte). */
   protected readonly activeSubs = computed(() => {
     const primary = this.activePrimary();
-    let subs = this.sellPrimaries.find((p) => p.key === primary)?.subs ?? [];
     const prof = this.sellProfile();
+    // A profile may inject the subs for a primary that has none in the base list (Set Build
+    // Single Item → Sell / Hire); otherwise use the base primary's own subs.
+    let subs = (primary ? prof.subsByPrimary?.[primary] : undefined)
+      ?? this.sellPrimaries.find((p) => p.key === primary)?.subs ?? [];
     const only = primary ? prof.onlySubs?.[primary] : undefined;
     if (only) subs = subs.filter((s) => only.includes(s.label));
     const relabel = primary ? prof.subLabels?.[primary] : undefined;
-    if (relabel) subs = subs.map((s) => ({ ...s, label: relabel[s.label] ?? s.label }));
+    const hints = primary ? prof.subHints?.[primary] : undefined;
+    if (relabel || hints) subs = subs.map((s) => ({
+      ...s,
+      label: relabel?.[s.label] ?? s.label,       // keyed on the BASE label (before relabel)
+      hint: hints?.[s.label] ?? s.hint,
+    }));
     return subs;
   });
   /** The tip for the active SUB (e.g. Fixed Price / Custom), shown below the type pills when they
@@ -1424,9 +1562,11 @@ export class ItemEditComponent {
   });
   /** Pick a primary → remember it (disambiguates shared codes) + apply its first sub (so Venue
    *  lands on the simple Single Space, Package on Tier, etc.), or its bare code when it has none. */
-  protected selectPrimary(p: { key: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string }[] }): void {
+  protected selectPrimary(p: { key: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; byUnit?: boolean; forceUnit?: boolean }[] }): void {
     this.pickedPrimary.set(p.key);
-    const first = p.subs?.[0];
+    // Honour a profile-injected sub list (Set Build Single Item → Sell / Hire) when the base
+    // primary carries none, so clicking the primary lands on its first sub.
+    const first = (this.sellProfile().subsByPrimary?.[p.key] ?? p.subs)?.[0];
     if (first) this.selectSub(first);
     else void this.applySellMode(p.code);
   }
@@ -1445,14 +1585,17 @@ export class ItemEditComponent {
   });
   /** Is a sub the active one? Package/Single subs differ by CODE; Venue subs by multi-pick
    *  (select); Bundle subs by the lock default. */
-  protected subActive(s: { code: SellModeCode; select?: 'one' | 'multi'; lock?: boolean }): boolean {
+  protected subActive(s: { code: SellModeCode; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; byUnit?: boolean }): boolean {
     if (s.select) return this.soldAs() === s.code && this.packagesMeta().select === s.select;
     if (s.lock !== undefined) return this.soldAs() === s.code && this.bundleLockDefault() === s.lock;
+    // Unit-discriminated subs (Set Build Sell / Hire): same code, told apart by the unit they set.
+    if (s.byUnit) return this.soldAs() === s.code && this.form().unit === s.unit
+      && (!s.timeUnit || this.form().time_unit === s.timeUnit);
     return this.soldAs() === s.code;
   }
   /** Pick a sub. Switches mode if the code differs, then applies the sub's config — multi-pick
    *  (Venue) or the lock default (Bundle, re-stamped onto existing parts). */
-  protected selectSub(s: { code: SellModeCode; label?: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string }): void {
+  protected selectSub(s: { code: SellModeCode; label?: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; forceUnit?: boolean }): void {
     const apply = (): void => {
       if (s.select) this.patchPackagesMeta({ select: s.select });
       if (s.lock !== undefined) {
@@ -1460,10 +1603,17 @@ export class ItemEditComponent {
         this.bundleParts.update((rows) => rows.map((r) => ({ ...r, lock: s.lock! })));
         this.scheduleSave();
       }
-      // Single Space → a per-day unit by default (editable). Only stamps when the item has no
-      // unit yet, so a supplier's own choice isn't overwritten on a re-click.
-      if (s.unit && !this.form().unit) this.patch({ unit: s.unit });
-      if (s.timeUnit && !this.form().time_unit) this.patch({ time_unit: s.timeUnit });
+      if (s.forceUnit) {
+        // Set Build Sell / Hire exist ONLY to flip the unit, so always re-stamp it (and clear a
+        // stale time_unit when switching to a non-time unit) (Liam 2026-12-07).
+        if (s.unit) this.patch({ unit: s.unit });
+        this.patch({ time_unit: s.timeUnit ?? '' });
+      } else {
+        // Single Space → a per-day unit by default (editable). Only stamps when the item has no
+        // unit yet, so a supplier's own choice isn't overwritten on a re-click.
+        if (s.unit && !this.form().unit) this.patch({ unit: s.unit });
+        if (s.timeUnit && !this.form().time_unit) this.patch({ time_unit: s.timeUnit });
+      }
       // Picking a package STYLE names the group, so the chips read "Colours" and the Cost dropdown
       // "Cost of Colours" — not the generic "Packages" (Liam 2026-12-04). Only overwrites a default/
       // style label, never a custom name the supplier typed. Custom keeps whatever's there.
@@ -1489,6 +1639,18 @@ export class ItemEditComponent {
     const base = active?.label ?? 'Bundle';
     return this.sellProfile().subLabels?.['bundle']?.[base] ?? base;
   });
+  /** Heading + helper for the bundle-parts section, by category type: catering = a Set Menu of
+   *  dishes, set build = a Project's scope (phases/objects), else a cart bundle (Liam 2026-12-04). */
+  protected readonly bundlePartsLabel = computed<string>(() => {
+    if (this.cateringCategory()) return 'Set Menu';
+    if (this.categoryType() === 'setbuild') return 'Project scope';
+    return 'Bundle Parts';
+  });
+  protected readonly bundlePartsHint = computed<string>(() => {
+    if (this.cateringCategory()) return 'Add many items from your menu (or new items) and set how many of each — these make up the set menu. Lock an item to fix its quantity. Optional extras go on the Extras tab.';
+    if (this.categoryType() === 'setbuild') return 'Add the phases of the build (e.g. Design, Fabrication, Testing) — or the objects you need to build (Platform, Tower, Backdrop). Cost each one up in its own estimate; the project total is their sum.';
+    return 'Add the items this bundle includes and set how many of each — these are auto-added to the shopper\'s cart. Lock a part to fix its quantity. Optional extras go on the Extras tab.';
+  });
   /** The pricing tab + section label, named for HOW the item is sold (Liam 2026-12-02):
    *  Packages / Bundle / Spaces / Option Levels / Volume, else Pricing. */
   protected readonly pricingTabLabel = computed<string>(() => {
@@ -1505,7 +1667,7 @@ export class ItemEditComponent {
       }
       case 'colours': return 'Colours';
       case 'shapes': return 'Shapes';
-      case 'bundle': return this.bundleTypeLabel();
+      case 'bundle': return this.categoryType() === 'setbuild' ? 'Scope' : this.bundleTypeLabel();
       case 'spaces': return 'Spaces';
       case 'levels': return 'Many Options';
       case 'volume': return 'Volume pricing';
@@ -1787,9 +1949,13 @@ export class ItemEditComponent {
     if (type === 'catering' && !this.form().unit) {
       this.patch({ unit: 'per_guest' });
     }
-    // Service / Staffing (Set Build, crews): day/person rates, so default the unit to Time (per day).
+    // Service / Staffing (crews): day/person rates, so default the unit to Time (per day).
     if ((type === 'service' || type === 'staffing') && !this.form().unit) {
       this.patch({ unit: 'time', time_unit: this.form().time_unit || 'day' });
+    }
+    // Set Build: a task/build is priced as one deliverable (its estimate), so default unit to each.
+    if (type === 'setbuild' && !this.form().unit) {
+      this.patch({ unit: 'each' });
     }
   }
   protected async onSubL2(id: string): Promise<void> {
