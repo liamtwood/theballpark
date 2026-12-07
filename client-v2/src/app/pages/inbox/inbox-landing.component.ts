@@ -41,11 +41,11 @@ import { lastActivity } from './inbox-status';
       <div class="min-h-0 overflow-y-auto md:flex-1">
         @if (isSupplier()) {
           @if (supplierSummary.isLoading()) {
-            <p class="bp-body-small text-secondary">Loading…</p>
+            <p class="bp-body-small text-secondary mx-auto w-full max-w-[var(--workspace-max)]">Loading…</p>
           } @else if (supplierSummary.error()) {
-            <p class="bp-body-small text-warn">Couldn't load your conversations.</p>
+            <p class="bp-body-small text-warn mx-auto w-full max-w-[var(--workspace-max)]">Couldn't load your conversations.</p>
           } @else if ((supplierSummary.value() ?? []).length === 0) {
-            <p class="bp-body-small text-secondary">No conversations yet — an agency will reach out here.</p>
+            <p class="bp-body-small text-secondary mx-auto w-full max-w-[var(--workspace-max)]">No conversations yet — an agency will reach out here.</p>
           } @else {
             <!-- Search + Unread filter — the same controls as the agency (Liam 2026-11-19).
                  No Group by: a supplier only sees their own projects. -->
@@ -125,11 +125,11 @@ import { lastActivity } from './inbox-status';
           }
         } @else {
         @if (rows.isLoading()) {
-          <p class="bp-body-small text-secondary">Loading…</p>
+          <p class="bp-body-small text-secondary mx-auto w-full max-w-[var(--workspace-max)]">Loading…</p>
         } @else if (rows.error()) {
-          <p class="bp-body-small text-warn">Couldn't load your messages.</p>
+          <p class="bp-body-small text-warn mx-auto w-full max-w-[var(--workspace-max)]">Couldn't load your messages.</p>
         } @else if ((rows.value() ?? []).length === 0) {
-          <p class="bp-body-small text-secondary">No active conversations yet. Send a project out for quotes to start one.</p>
+          <p class="bp-body-small text-secondary mx-auto w-full max-w-[var(--workspace-max)]">No active conversations yet. Send a project out for quotes to start one.</p>
         } @else {
           <!-- Controls (marketplace pattern, Liam 2026-11-04): a prominent search +
                a funnel icon. Group by and the full-thread-dialog demo toggle live

@@ -49,6 +49,26 @@ no package rows). In item-edit, gated on `soldAs()==='build'` (not category):
 - Build/bundle/levels cost cell spans the free grid column when there's no Pricing dropdown, so
   "Ballpark Cost (£)" no longer wraps and the use-estimate button has room (Liam — formatting).
 
+## Marketplace card UX pass (2026-12-07, same promote bundle)
+- Item card price label **From → Cost**; unit drops to its OWN line below the price, and always
+  shows (falls back to "each" card-locally — the shared `unitLabelFor` still returns '' for each
+  so quick-view/estimate stay clean).
+- Category chip replaced by the **first 2 lines of the description** (`line-clamp-2`); supplier
+  line dropped from the card.
+- **"Quick view"** restyled as an eye-icon pill (`.bp-qv-pill`; `.bp-qv-link` kept for the
+  estimate line).
+- Grid **4-up → 3-up** (`CARD_GRID_DENSE`, steps 2 then 1 on narrow) so cards read larger.
+- Quick-view dialog price label **From → Cost** (card + dialog consistent). NB preview rail +
+  variant picker still say "From".
+- Inbox empty/loading/error messages aligned into the centered working column
+  (`max-w-[var(--workspace-max)]`), both supplier and agency sides.
+
+## Promote to preview (2026-12-07)
+Required DB change on preview (efqmhtnsxbbgxcfoyftj) — widen `items.type` CHECK to add
+`bundle`/`space` (dev2 already has it; preview had only variant/addon/component). Additive, no
+data migration; existing items all pass. Columns on items/project_items were already identical to
+dev2. No `categories.type` on preview — the strip is what makes the org-slice server compatible.
+
 ## Safety net
 - `return/consolidated-green-2026-12-07` (pre-Build green) remains a fallback.
 - `snapshot/2026-12-07-setbuild` @ 30b52bfa holds the old category-driven Set Build if needed.

@@ -138,24 +138,24 @@ function pluralise(word: string): string {
         <div class="bp-caption truncate text-secondary">{{ item().parentName }}</div>
       }
       <div class="bp-list-title truncate">{{ item().name }}</div>
-      @if (item().subcategoryName || item().categoryName; as chip) {
-        <span class="bp-tag-chip mt-1.5">{{ chip }}</span>
+      <!-- First two lines of the description in place of the category chip (Liam 2026-12-07). -->
+      @if (item().description; as desc) {
+        <p class="bp-caption text-secondary mt-1.5 line-clamp-2">{{ desc }}</p>
       }
-      <!-- No unit suffix on the card (v1 parity) — it lives in the
-           preview rail + detail view. -->
-      <div class="mt-2 flex items-baseline gap-1.5">
+      <!-- Price then unit on its OWN line below (Liam 2026-12-07) — "Cost £4,500" /
+           "per day". The supplier line was dropped from the card here. -->
+      <div class="mt-2">
         @if (fromPrice(); as fp) {
-          <span class="bp-price-large">From {{ fp | currency: 'GBP' : 'symbol' : '1.0-0' }}@if (unitSuffix(); as u) { <span class="bp-caption font-normal text-secondary">&nbsp;{{ u }}</span> }</span>
+          <div class="bp-price-large">Cost {{ fp | currency: 'GBP' : 'symbol' : '1.0-0' }}</div>
+          <div class="bp-caption font-normal text-secondary">{{ unitSuffixDisplay() }}</div>
         } @else {
           <span class="bp-caption">Price on request</span>
         }
       </div>
-      <div class="mt-1.5 flex items-center gap-1 text-secondary">
-        <lucide-icon name="store" [size]="13" [strokeWidth]="1.75" />
-        <span class="bp-caption truncate">{{ supplierMeta() }}</span>
-      </div>
       @if (showQuickView()) {
-        <button type="button" class="bp-qv-link mt-2" (click)="onQuickView($event)">Quick view</button>
+        <button type="button" class="bp-qv-pill mt-2.5" (click)="onQuickView($event)">
+          <lucide-icon name="eye" [size]="13" [strokeWidth]="1.75" /> Quick view
+        </button>
       }
       @if (canManage() && !quickViewOnly()) {
         <!-- pV2-STORE-01 — owner (or a platform admin on the org's Shop tab, via
@@ -383,6 +383,10 @@ export class ItemCardComponent {
     const cap = (it.attributes as Record<string, unknown> | null)?.['capacity'];
     return unitLabelFor(it.unit, it.timeUnit, it.serves, typeof cap === 'number' ? cap : null);
   });
+  /** The unit line under Cost, ALWAYS shown for card consistency — the shared helper returns
+   *  '' for the default 'each' unit (deliberately, so other surfaces stay clean), so fall back
+   *  to "each" here so every card has the two-line price block (Liam 2026-12-07). */
+  protected readonly unitSuffixDisplay = computed(() => this.unitSuffix() || 'each');
   /** pV2-STORE-VARIANT-CHILDREN-01 — the item's own GROUP LABEL (packages_meta.label,
    *  e.g. "Space" / "Colour"), defaulting to "Package". Drives the drill button + back
    *  bar so the wording matches how the supplier named the group. Pluralised for display

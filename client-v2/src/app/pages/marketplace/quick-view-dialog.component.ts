@@ -209,7 +209,7 @@ type Pane = 'item' | 'supplier';
                        false) and the configured price rides the Add-to-ballpark CTA, so a
                        "From £X" up top is misleading. Non-variant items still show it. -->
                   @if (!hasVariantDims() && it.basePrice !== null) {
-                    <div class="bp-price-large">From {{ it.basePrice | currency: 'GBP' : 'symbol' : '1.0-0' }}@if (priceUnitLabel(it); as u) { <span class="bp-body-small font-normal text-secondary">&nbsp;{{ u }}</span> }</div>
+                    <div class="bp-price-large">Cost {{ it.basePrice | currency: 'GBP' : 'symbol' : '1.0-0' }}@if (priceUnitLabel(it); as u) { <span class="bp-body-small font-normal text-secondary">&nbsp;{{ u }}</span> }</div>
                   }
                   <!-- Variant group — only when the item actually has variants (incl. Option
                        Levels). The configured price rides the "Add to ballpark · £…" CTA, so
