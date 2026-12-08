@@ -2,6 +2,56 @@
   "dev": [],
   "preview": [
     {
+      "version": "v0.12.0",
+      "name": "Generic sell-modes, Build mode & bundle simplification",
+      "build": "v2.1307",
+      "date": "2026-12-08",
+      "datetime": "2026-12-08",
+      "env": "preview",
+      "notes": [
+        {
+          "area": "Store",
+          "items": [
+            {
+              "ref": "pV2-STORE-GENERIC-SELLMODES-01",
+              "type": "feature",
+              "feature": "How is this sold?",
+              "text": "Every sell mode is now offered on every item — authoring no longer changes by category. Pick Single, Package, Bundle, Build, Venue, or Many Options on any item."
+            },
+            {
+              "ref": "pV2-STORE-GENERIC-SELLMODES-01",
+              "type": "feature",
+              "feature": "Build mode",
+              "text": "A new Build sell mode scopes a project in phases or objects and costs each one up in its own estimate — the total is their sum. (Replaces the old category-gated Set Build.)"
+            },
+            {
+              "ref": "pV2-STORE-BUNDLE-01",
+              "type": "change",
+              "feature": "Bundle",
+              "text": "A Bundle is now always a fixed-price set: pick several items, set their quantities, sold together for one price. The confusing Fixed/Custom choice was removed. Add-from-catalogue now copies the item's price into the part."
+            }
+          ]
+        },
+        {
+          "area": "Marketplace",
+          "items": [
+            {
+              "ref": "pV2-STORE-GENERIC-SELLMODES-01",
+              "type": "fix",
+              "feature": "Item cards",
+              "text": "Cleaner, larger item cards: the price reads \"Cost\", the unit sits on its own line, a two-line description teaser replaces the category chip, and the grid is 3-up. Cards with no price now line up at the same height as priced cards."
+            },
+            {
+              "ref": "pV2-ADDONS-BUNDLE-REF-01",
+              "type": "feature",
+              "feature": "Quick view",
+              "text": "\"Edit → Back\" from an item's Quick View now reopens the Quick View you came from instead of landing on a bare page."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "v0.11.1",
       "name": "Team invites & admin organisation access",
       "build": "v2.1245",

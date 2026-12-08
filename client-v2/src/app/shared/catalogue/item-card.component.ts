@@ -149,7 +149,11 @@ function pluralise(word: string): string {
           <div class="bp-price-large">Cost {{ fp | currency: 'GBP' : 'symbol' : '1.0-0' }}</div>
           <div class="bp-caption font-normal text-secondary">{{ unitSuffixDisplay() }}</div>
         } @else {
-          <span class="bp-caption">Price on request</span>
+          <!-- No price yet: keep the "Cost" heading (no number) so the price block is the same
+               two-line height as a priced card, with "Price on request" in the unit slot below
+               (Liam 2026-12-08). -->
+          <div class="bp-price-large">Cost</div>
+          <div class="bp-caption font-normal text-secondary">Price on request</div>
         }
       </div>
       @if (showQuickView()) {

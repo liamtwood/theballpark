@@ -156,12 +156,28 @@ export class BundlePartPickerComponent {
     const id = this.variantId();
     return id ? this.variants().find((v) => v.id === id) ?? null : null;
   });
-  /** The configured cost — the variant's price when one is picked, else the item's base. */
+  /** The item's own "from" price — base price, else the lowest volume tier (mirrors the card's
+   *  fromPrice). Used when the picked option carries no price of its own. */
+  protected readonly itemFromPrice = computed<number | null>(() => {
+    const it = this.selected();
+    if (!it) return null;
+    if (it.basePrice != null) return it.basePrice;
+    const attrs = it.attributes as Record<string, unknown> | null;
+    const tiers = Array.isArray(attrs?.['price_tiers']) ? (attrs!['price_tiers'] as { min?: unknown; price?: unknown }[]) : [];
+    if (tiers.length) {
+      const entry = tiers.reduce((lo, t) => (Number(t.min ?? 1) < Number(lo.min ?? 1) ? t : lo));
+      const p = Number(entry.price);
+      if (Number.isFinite(p) && p > 0) return p;
+    }
+    return null;
+  });
+  /** The configured cost — the variant's OWN price when it carries one; otherwise the item's
+   *  resolved price. Colour variants are free (price sits on the parent), so a picked colour
+   *  copies the item's base/tier price instead of £0 (Liam 2026-12-07). */
   protected readonly pickedCost = computed<number | null>(() => {
     const v = this.pickedVariant();
-    if (v) return v.base_price == null ? null : Number(v.base_price);
-    const b = this.selected()?.basePrice;
-    return b == null ? null : Number(b);
+    if (v && v.base_price != null && Number(v.base_price) > 0) return Number(v.base_price);
+    return this.itemFromPrice();
   });
   /** Can "Add part" fire? A variantless item adds its base; an item WITH variants needs a
    *  specific one chosen first (no abstract base-with-variants part) — Liam 2026-11-28. */

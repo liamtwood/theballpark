@@ -76,6 +76,11 @@ interface PackagesMeta {
   // tiers (base greys out); 'each' = a price per style (the style grid shows its cost column).
   // Legacy items carry soldAs='volume'; derivePricing() folds that into pricing='volume'.
   pricing?: 'uniform' | 'volume' | 'each';
+  // pV2-STORE-BUNDLE-01 (Liam 2026-12-07) — the Bundle sub-mode: true = Fixed Price (one bundle
+  // price, parts locked/"Included"); false = Custom (à la carte — per-part Cost column, total =
+  // sum of parts). Persisted so a reopened Custom bundle keeps its cost column instead of
+  // reverting to Fixed (which would hide the column and zero the total).
+  bundleLock?: boolean;
 }
 
 /** The merchandising tag the shopfront's "What's Hot" menu keys on. */
@@ -242,8 +247,6 @@ const WHATS_HOT = "What's Hot";
                     <p class="bp-caption text-secondary mt-1">Set the price on the <strong class="text-text">Volume pricing</strong> tab.</p>
                   } @else if (pricingMode() === 'each' && usesPackageStyle()) {
                     <p class="bp-caption text-secondary mt-1">Set a price for each <strong class="text-text">{{ packagesMeta().label || 'style' }}</strong> on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
-                  } @else if (soldAs() === 'bundle' && !bundleLockDefault()) {
-                    <p class="bp-caption text-secondary mt-1">Set costs on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
                   } @else if (soldAs() === 'bundle') {
                     <p class="bp-caption text-secondary mt-1">Enter the fixed price for the Bundle.</p>
                   } @else if (optionsTabActive()) {
@@ -1312,11 +1315,12 @@ export class ItemEditComponent {
         { code: 'menu', label: 'Menu' },
         { code: 'custom', label: 'Custom' },
       ] },
-    { key: 'bundle', label: 'Bundle', hint: 'Create a collection of multiple items', code: 'bundle',
-      subs: [
-        { code: 'bundle', label: 'Fixed Price', lock: true, hint: 'Pick several items and set their quantities — sold together for one fixed price.' },
-        { code: 'bundle', label: 'Custom', lock: false, hint: 'Pick several items; the shopper chooses how many of each, and we total each item\'s cost.' },
-      ] },
+    // pV2-STORE-BUNDLE-01 (Liam 2026-12-08) — Bundle is ALWAYS a fixed-price set: pick several
+    // items, set their quantities, sold together for one price × the parent's unit. The old
+    // Fixed/Custom sub-choice was removed — "Custom" (shopper picks amounts) conflated a curated
+    // set with an à-la-carte picker and never resolved cleanly; à-la-carte is served by adding the
+    // individual items to a project, not a bundle. Parts are always locked (see bundleLockDefault).
+    { key: 'bundle', label: 'Bundle', hint: 'Pick several items and set their quantities — sold together for one fixed price', code: 'bundle' },
     { key: 'build', label: 'Build', hint: 'Scope a project in phases or objects; cost each one up in its own estimate — the total is their sum', code: 'build' },
     { key: 'venue', label: 'Venue', hint: 'For venues with rooms or areas to book', code: 'spaces',
       subs: [
@@ -1372,16 +1376,16 @@ export class ItemEditComponent {
     // A Build carries one base cost — the summed estimate of its scope (use-the-estimate copies
     // it in), so the Ballpark Cost field + Estimate + Use button all show (Liam 2026-12-07).
     if (s === 'build') return true;
-    // A Fixed-Price set menu has one base cost; an À la carte bundle is priced from the parts
-    // the customer picks, so it has no base (Liam 2026-12-04).
-    if (s === 'bundle') return this.bundleLockDefault();
+    // A Bundle is a fixed-price set — one base cost (× the parent unit) (Liam 2026-12-08).
+    if (s === 'bundle') return true;
     return this.pricingMode() === 'uniform';
   });
   /** Show the Pricing dropdown? Single + package styles only (levels/bundle/venue/spaces price their own way). */
   protected readonly showPricingDropdown = computed(() =>
     this.soldAs() === 'single' || this.soldAs() === 'volume' || this.usesPackageStyle());
-  /** Bundle sub-mode default (Liam 2026-12-02): Fixed = parts LOCKED (you set the qty, fixed
-   *  cost); Custom = parts UNLOCKED (the shopper sets how many of each). Stamped onto the parts. */
+  /** Bundle parts are ALWAYS locked now (Liam 2026-12-08): a Bundle is a fixed-price set, so you
+   *  set each part's quantity and the parts ride along as "Included". Stays a signal (Build also
+   *  sets it true) and is stamped onto the parts on add; there is no longer an unlocked/Custom path. */
   protected readonly bundleLockDefault = signal(true);
   /** The codes each primary can resolve to — used to disambiguate a shared code (e.g. 'single'
    *  is both the Single primary's One Cost AND Venue's Single Space). */
@@ -1494,12 +1498,8 @@ export class ItemEditComponent {
   protected readonly parentPriced = computed(() => ['single', 'volume', 'levels', 'bundle', 'build'].includes(this.soldAs()));
   /** The noun for the "priced per …" note when the parent has no price. */
   protected readonly childPriceNoun = computed(() => (this.soldAs() === 'spaces' ? 'space' : 'option'));
-  /** The active Bundle "Type" label (Fixed Price / Custom) — drives the bundle Cost heading. */
-  protected readonly bundleTypeLabel = computed<string>(() => {
-    const subs = this.sellPrimaries.find((p) => p.key === 'bundle')?.subs ?? [];
-    const active = subs.find((s) => s.lock === this.bundleLockDefault());
-    return active?.label ?? 'Bundle';
-  });
+  /** The Bundle Cost heading — a Bundle is always a fixed-price set (Liam 2026-12-08). */
+  protected readonly bundleTypeLabel = computed<string>(() => 'Fixed Price');
   /** Heading + helper for the bundle-parts / build-scope section. */
   protected readonly bundlePartsLabel = computed<string>(() => this.soldAs() === 'build' ? 'Project scope' : 'Bundle Parts');
   protected readonly bundlePartsHint = computed<string>(() =>
@@ -1988,6 +1988,9 @@ export class ItemEditComponent {
         soldAs: soldAsVal,
         pricing: pricingVal,
       });
+      // pV2-STORE-BUNDLE-01 (Liam 2026-12-08) — Bundle is always fixed-price/locked now, so there's
+      // nothing to restore: bundleLockDefault stays at its `true` default. A bundle saved under the
+      // old "Custom" (unlocked) choice simply reopens as Fixed — the next save re-locks its parts.
       // A BUNDLE never carries package/variant rows. A legacy item switched from a package style
       // into bundle before the clear-on-switch fix can still hold stale variants (Bronze/Silver/Gold);
       // drop them so they don't show in the quick-view / cost build-up. The next save deletes the
@@ -2200,6 +2203,14 @@ export class ItemEditComponent {
     void this.router.navigateByUrl(this.heroBack().href);
   }
 
+  /** packages_meta for the write — folds the Bundle Fixed/Custom choice (bundleLockDefault) into
+   *  the persisted meta so a reopened Custom bundle restores its per-part Cost column instead of
+   *  defaulting to Fixed (Liam 2026-12-07). No-op for non-bundle modes. */
+  private metaForWrite(): PackagesMeta {
+    const m = this.packagesMeta();
+    return this.soldAs() === 'bundle' ? { ...m, bundleLock: this.bundleLockDefault() } : m;
+  }
+
   /** The full write body from the form + attribute editors. `status` drives
    *  approval_status (omitted for 'approved' — the server keeps it live). */
   private buildBody(status: 'draft' | 'pending' | 'approved'): StoreItemWrite {
@@ -2247,13 +2258,13 @@ export class ItemEditComponent {
                   images: p.images,
                   color: p.color || null,
                 })),
-              packages_meta: this.packagesMeta(),
+              packages_meta: this.metaForWrite(),
             }
           // A bundle (and any mode whose parts aren't package rows) has NO packages but still
           // needs its sell-mode persisted — else soldAs is lost and the item reopens as 'single'
           // and the bundle cart never auto-includes (pV2-ADDONS-02). Write packages_meta alone.
           : this.packagesMeta().soldAs
-            ? { packages_meta: this.packagesMeta() }
+            ? { packages_meta: this.metaForWrite() }
             : {}),
         // pV2-ADDONS-01 — the add-on group config (label + presentation + selection), so
         // the buyer quick-view renders add-ons with the supplier's wording.
