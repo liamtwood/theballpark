@@ -6,7 +6,7 @@
 // earlier category-driven curation: it was a hardcoded name-matched placeholder with a
 // deferred "move to category meta" debt, and the filtering wasn't worth its fragility.
 
-export type SellModeCode = 'single' | 'tiers' | 'sizes' | 'colours' | 'shapes' | 'menu' | 'spaces' | 'custom' | 'volume' | 'levels' | 'bundle' | 'build';
+export type SellModeCode = 'single' | 'tiers' | 'sizes' | 'colours' | 'shapes' | 'menu' | 'ranks' | 'spaces' | 'custom' | 'volume' | 'levels' | 'bundle' | 'build';
 
 export interface SellModeDef {
   code: SellModeCode;
@@ -19,6 +19,7 @@ export const SELL_MODES: Record<SellModeCode, SellModeDef> = {
   single: { code: 'single', label: 'Single package', hint: 'One offering at one price' },
   tiers:  { code: 'tiers',  label: 'Bronze, Silver & Gold', hint: 'Good / better / best tiers' },
   sizes:  { code: 'sizes',  label: 'Small, Medium & Large', hint: 'Pick a size' },
+  ranks:  { code: 'ranks',  label: 'Level', hint: 'Entry, Associate, Standard, Senior, Lead — price by level' },
   colours:{ code: 'colours', label: 'Colour', hint: 'Pick a colour' },
   shapes: { code: 'shapes', label: 'Shape', hint: 'Pick a shape' },
   menu:   { code: 'menu', label: 'Menu', hint: 'Pick a menu' },
@@ -32,7 +33,7 @@ export const SELL_MODES: Record<SellModeCode, SellModeDef> = {
 
 /** Every sell mode, in display order (the "How is this sold?" grid). Offered on every
  *  item regardless of category — the supplier picks the one that fits. */
-export const ALL_SELL_MODES: SellModeCode[] = ['single', 'volume', 'tiers', 'sizes', 'colours', 'shapes', 'menu', 'levels', 'spaces', 'bundle', 'build', 'custom'];
+export const ALL_SELL_MODES: SellModeCode[] = ['single', 'volume', 'tiers', 'sizes', 'ranks', 'colours', 'shapes', 'menu', 'levels', 'spaces', 'bundle', 'build', 'custom'];
 
 /** A starter row for a mode — name + an optional default chip colour. */
 export interface SellModeRow { name: string; color?: string; }
@@ -55,6 +56,10 @@ export function sellModeSeed(code: SellModeCode): SellModeSeed {
       };
     case 'sizes':
       return { meta: { label: 'Size', presentation: 'buttons', select: 'one' }, rows: [{ name: 'Small' }, { name: 'Medium' }, { name: 'Large' }], rowUnit: '' };
+    case 'ranks':
+      // Seniority/experience levels — a pick-one package style (price by level). Starter ladder
+      // the supplier edits/extends (Liam 2026-12-08: styles are teaching examples for packages).
+      return { meta: { label: 'Level', presentation: 'buttons', select: 'one' }, rows: [{ name: 'Entry' }, { name: 'Associate' }, { name: 'Standard' }, { name: 'Senior' }, { name: 'Lead' }], rowUnit: '' };
     case 'colours':
       // Pick-one colour variants, each seeded with its swatch (the row's `color`).
       return {

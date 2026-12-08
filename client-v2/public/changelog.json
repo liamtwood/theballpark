@@ -2,6 +2,33 @@
   "dev": [],
   "preview": [
     {
+      "version": "v0.12.2",
+      "name": "Package \"Level\" style + bundle price hint",
+      "build": "v2.1311",
+      "date": "2026-12-08",
+      "datetime": "2026-12-08",
+      "env": "preview",
+      "notes": [
+        {
+          "area": "Store",
+          "items": [
+            {
+              "ref": "pV2-STORE-LEVEL-STYLE-01",
+              "type": "feature",
+              "feature": "Level style",
+              "text": "A new “Level” package style sits alongside Tier / Size / Colour / Shape / Menu. Pick it and it seeds Entry, Associate, Standard, Senior, Lead — edit or extend to price an offering by level."
+            },
+            {
+              "ref": "pV2-STORE-BUNDLE-01",
+              "type": "change",
+              "feature": "Bundle price",
+              "text": "The Bundle price field is now clearly optional — the hint reads “leave it empty and we’ll calculate it.”"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "v0.12.1",
       "name": "Item editor polish",
       "build": "v2.1308",

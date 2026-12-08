@@ -249,7 +249,7 @@ const WHATS_HOT = "What's Hot";
                   } @else if (pricingMode() === 'each' && usesPackageStyle()) {
                     <p class="bp-caption text-secondary mt-1">Set a price for each <strong class="text-text">{{ packagesMeta().label || 'style' }}</strong> on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
                   } @else if (soldAs() === 'bundle') {
-                    <p class="bp-caption text-secondary mt-1">Enter the fixed price for the Bundle.</p>
+                    <p class="bp-caption text-secondary mt-1">Optionally enter the fixed price for the Bundle — if you leave it empty, we'll calculate it.</p>
                   } @else if (optionsTabActive()) {
                     <p class="bp-caption text-secondary mt-1">Set this up on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
                   }
@@ -1316,6 +1316,7 @@ export class ItemEditComponent {
       subs: [
         { code: 'tiers', label: 'Tier' },
         { code: 'sizes', label: 'Size' },
+        { code: 'ranks', label: 'Level' },
         { code: 'colours', label: 'Colour' },
         { code: 'shapes', label: 'Shape' },
         { code: 'menu', label: 'Menu' },
@@ -1340,7 +1341,7 @@ export class ItemEditComponent {
   // pV2-STORE-PRICING-MODE-01 — pricing is an orthogonal COST choice, not a sell mode (Liam 2026-12-04).
   /** The package-STYLE modes (a chosen style dimension: Colour/Size/Tier/Shape/Menu/Custom). */
   protected readonly usesPackageStyle = computed(() =>
-    ['tiers', 'sizes', 'colours', 'shapes', 'menu', 'custom'].includes(this.soldAs()));
+    ['tiers', 'sizes', 'ranks', 'colours', 'shapes', 'menu', 'custom'].includes(this.soldAs()));
   /** The effective pricing: an explicit packagesMeta.pricing wins; a legacy soldAs='volume' folds to
    *  'volume'; else default by shape (a style → per-style 'each', a plain item → 'uniform'). */
   protected readonly pricingMode = computed<'uniform' | 'volume' | 'each'>(() => {
@@ -1397,7 +1398,7 @@ export class ItemEditComponent {
    *  is both the Single primary's One Cost AND Venue's Single Space). */
   private readonly PRIMARY_CODES: Record<string, SellModeCode[]> = {
     single: ['single', 'volume'],
-    package: ['tiers', 'sizes', 'colours', 'shapes', 'menu', 'custom'],
+    package: ['tiers', 'sizes', 'ranks', 'colours', 'shapes', 'menu', 'custom'],
     bundle: ['bundle'],
     build: ['build'],
     venue: ['spaces', 'single'],
@@ -1414,7 +1415,7 @@ export class ItemEditComponent {
     const s = this.soldAs();
     const picked = this.pickedPrimary();
     if (picked && this.PRIMARY_CODES[picked]?.includes(s)) return picked;
-    if (s === 'tiers' || s === 'sizes' || s === 'colours' || s === 'shapes' || s === 'menu' || s === 'custom') return 'package';
+    if (s === 'tiers' || s === 'sizes' || s === 'ranks' || s === 'colours' || s === 'shapes' || s === 'menu' || s === 'custom') return 'package';
     if (s === 'spaces') return 'venue';
     if (s === 'single' || s === 'volume') return 'single';
     return s; // bundle | levels
@@ -1522,7 +1523,7 @@ export class ItemEditComponent {
     switch (this.soldAs()) {
       // A named package style titles its own tab (Staffing → "Level"); generic/placeholder
       // labels fall back to "Packages" (Liam 2026-12-04).
-      case 'tiers': case 'sizes': case 'custom': {
+      case 'tiers': case 'sizes': case 'ranks': case 'custom': {
         const l = this.packagesMeta().label;
         return l && l !== 'Package' && l !== 'Option' ? l : 'Packages';
       }
