@@ -2,6 +2,45 @@
   "dev": [],
   "preview": [
     {
+      "version": "v0.12.1",
+      "name": "Item editor polish",
+      "build": "v2.1308",
+      "date": "2026-12-08",
+      "datetime": "2026-12-08",
+      "env": "preview",
+      "notes": [
+        {
+          "area": "Store",
+          "items": [
+            {
+              "ref": "pV2-STORE-BUNDLE-01",
+              "type": "fix",
+              "feature": "Bundle parts",
+              "text": "The per-part Cost column is back on Bundle items, so you can record what each part costs while the bundle keeps its one fixed price."
+            },
+            {
+              "ref": "pV2-ADDONS-BUNDLE-REF-01",
+              "type": "change",
+              "feature": "Add part from catalogue",
+              "text": "The drawer now shows a “Cost (each)” for the picked item and pre-selects the first variant, so the price fills in and Add is ready without extra clicks."
+            },
+            {
+              "ref": "pV2-STORE-CHILD-ICONS-01",
+              "type": "change",
+              "feature": "Child editors",
+              "text": "Bundle, Extras and Build share one table with an inline trash button on every row, each section has its own icon (bag, cart, medal, package…), and Extras now sits in the same bordered panel as the rest."
+            },
+            {
+              "ref": "pV2-STORE-ITEM-TABS-01",
+              "type": "change",
+              "feature": "Editor layout",
+              "text": "Every editor tab now uses the same wider column, and the price fields sit at a clean fixed width instead of stretching across the page."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "v0.12.0",
       "name": "Generic sell-modes, Build mode & bundle simplification",
       "build": "v2.1307",

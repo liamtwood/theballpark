@@ -130,6 +130,8 @@ import {
   Shield,
   // pV2-STORE-WHATS-HOT-01 / VARIANTS-EDIT-01 — What's Hot tag toggle + variants section
   Flame, Layers, LayersPlus,
+  // pV2-STORE-CHILD-ICONS-01 — per-child-type section icons (tier = medal)
+  Medal,
   // pV2-STORE-APPROVALS-01 — moderation reject action (red stop sign)
   OctagonX,
 } from 'lucide-angular';
@@ -232,6 +234,8 @@ export const appConfig: ApplicationConfig = {
         Shield,
         // pV2-STORE-WHATS-HOT-01 / VARIANTS-EDIT-01
         Flame, Layers, LayersPlus,
+        // pV2-STORE-CHILD-ICONS-01 — per-child-type section icons (tier = medal)
+        Medal,
         // pV2-PROJECTS-02 — Estimate summary cards (Date/Location/Duration/Guests/Budget)
         Calendar, Users, Wallet,
         // pV2-MEDIA-01c — gallery tile actions

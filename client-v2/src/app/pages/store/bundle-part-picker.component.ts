@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, model, output, resource, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, model, output, resource, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { FormsModule } from '@angular/forms';
 import { CurrencyPipe } from '@angular/common';
@@ -77,7 +77,6 @@ export interface BundlePartPick {
           @if (it.coverUrl) { <img [src]="it.coverUrl" alt="" class="h-12 w-12 rounded-[var(--radius-sm)] object-cover" /> }
           <div class="min-w-0">
             <div class="truncate text-lg font-medium">{{ it.name }}</div>
-            <div class="bp-body-small text-muted">{{ pickedCost() == null ? '—' : (pickedCost()! | currency:'GBP':'symbol':'1.0-2') }}</div>
           </div>
         </div>
 
@@ -95,8 +94,18 @@ export interface BundlePartPick {
           </select>
         }
 
-        <label class="bp-field-label mt-4 block">Quantity</label>
-        <input type="number" min="1" class="bp-input-field mt-1 w-28" [ngModel]="qty()" (ngModelChange)="qty.set($event)" />
+        <div class="mt-4 flex items-start gap-4">
+          <div>
+            <label class="bp-field-label block">Quantity</label>
+            <input type="number" min="1" class="bp-input-field mt-1 w-28" [ngModel]="qty()" (ngModelChange)="qty.set($event)" />
+          </div>
+          <!-- The resolved price for ONE of the picked item/variant — the cost this part records.
+               Read-only (it mirrors the catalogue), updates with the chosen variant (Liam 2026-12-08). -->
+          <div>
+            <label class="bp-field-label block">Cost (each)</label>
+            <div class="bp-input-field mt-1 flex h-9 w-28 items-center bg-fill text-md text-secondary">{{ pickedCost() == null ? '—' : (pickedCost()! | currency:'GBP':'symbol':'1.0-2') }}</div>
+          </div>
+        </div>
       }
 
       <div drawer-footer>
@@ -127,7 +136,6 @@ export class BundlePartPickerComponent {
 
   protected readonly search = signal('');
   protected readonly selected = signal<CatalogueItem | null>(null);
-  protected readonly variantId = signal<string>('');
   protected readonly qty = signal<string>('1');
 
   /** Your catalogue, scoped to the bundle's org; re-runs on search. Only while the drawer is
@@ -151,7 +159,17 @@ export class BundlePartPickerComponent {
     params: () => { const it = this.selected(); return it ? { id: it.id } : undefined; },
     loader: ({ params }) => firstValueFrom(this.store.getVariants(params.id)),
   });
-  protected readonly variants = computed<VariantRow[]>(() => this.variantsRes.value() ?? []);
+  // [] while the resource loads, so switching items never flashes the previous item's variants
+  // (and the auto-first-variant below never latches onto a stale list).
+  protected readonly variants = computed<VariantRow[]>(() => this.variantsRes.isLoading() ? [] : (this.variantsRes.value() ?? []));
+  /** Pre-select the FIRST variant when an item has them, so the cost shows and Add is ready without
+   *  a manual pick; a manual choice sticks, and it re-resolves to the first on the next item
+   *  (Liam 2026-12-08). Writable (ngModel/reset still set it). */
+  protected readonly variantId = linkedSignal<VariantRow[], string>({
+    source: () => this.variants(),
+    computation: (variants, previous) =>
+      previous && variants.some((v) => v.id === previous.value) ? previous.value : (variants[0]?.id ?? ''),
+  });
   protected readonly pickedVariant = computed<VariantRow | null>(() => {
     const id = this.variantId();
     return id ? this.variants().find((v) => v.id === id) ?? null : null;

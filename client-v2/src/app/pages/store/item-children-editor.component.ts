@@ -64,6 +64,7 @@ export interface ChildRow {
               <span>Specify</span>
               <span class="bp-children-grid__ctr">Lock</span>
               <span class="bp-children-grid__ctr">Edit</span>
+              <span class="bp-children-grid__ctr"><lucide-icon name="trash-2" [size]="12" /></span>
             </div>
             @for (r of rows(); track $index) {
               <div class="bp-children-grid__row" [class.is-on]="selectedIndex() === $index"
@@ -150,6 +151,11 @@ export interface ChildRow {
                 <button type="button" class="bp-children-grid__editbtn" aria-label="Edit details"
                         (click)="$event.stopPropagation(); edit($index)">
                   <lucide-icon name="square-pen" [size]="15" />
+                </button>
+                <!-- Trash — remove this row inline, no need to open the drawer (Liam 2026-12-08). -->
+                <button type="button" class="bp-children-grid__delbtn" [attr.aria-label]="'Remove this ' + label()"
+                        (click)="$event.stopPropagation(); remove.emit($index)">
+                  <lucide-icon name="trash-2" [size]="15" />
                 </button>
               </div>
             }
@@ -342,6 +348,12 @@ export interface ChildRow {
         color: var(--color-text-secondary); background: transparent; cursor: pointer;
       }
       .bp-children-grid__editbtn:hover { color: var(--theme-accent); }
+      .bp-children-grid__delbtn {
+        display: inline-flex; align-items: center; justify-content: center; justify-self: center;
+        width: 1.9rem; height: 1.9rem; border-radius: 0.4rem; border: none;
+        color: var(--color-text-muted); background: transparent; cursor: pointer;
+      }
+      .bp-children-grid__delbtn:hover { color: var(--color-danger, #dc2626); background: color-mix(in srgb, var(--color-danger, #dc2626) 10%, transparent); }
       .bp-children-grid__add {
         display: flex; align-items: center; gap: 0.4rem; width: 100%; padding: 0.55rem 0.85rem;
         font-size: var(--text-sm); font-weight: 500; color: var(--theme-accent); background: none; cursor: pointer;
@@ -428,6 +440,7 @@ export class ItemChildrenEditorComponent {
     cols.push('minmax(0, 1fr)', 'minmax(0, 1fr)');   // Unit · Specify
     cols.push('2.75rem');                            // Lock
     cols.push('2.5rem');                             // Edit (opens the drawer)
+    cols.push('2.5rem');                             // Trash (remove inline)
     return cols.join(' ');
   });
   /** A short reference for the row (its id tail, or "New" until saved) — stands in for the

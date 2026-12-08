@@ -116,9 +116,10 @@ const WHATS_HOT = "What's Hot";
         <!-- Cross-org / missing id (the API 404/403s) — don't show a blank form. -->
         <p class="bp-body-small text-warn">This item couldn’t be loaded — it may not exist or isn’t yours to view.</p>
       } @else {
-        <!-- Narrow, centred single column (Liam 2026-11-24): the editor is a form,
-             not a full-width page — cap the width so it doesn't sprawl. -->
-        <div class="mx-auto w-full max-w-2xl">
+        <!-- Centred single column, one width for EVERY tab (Liam 2026-12-08): the grid-based
+             editors (Bundle/Build/Variants/Extras) need the room, and a uniform width keeps the
+             tabs from jumping as you switch. max-w-4xl caps it so it still doesn't sprawl. -->
+        <div class="mx-auto w-full max-w-4xl">
         <!-- pV2-STORE-ITEM-TABS-01 — Listing / Pricing / Details with the "Details saved"
              pill on the SAME line (Liam 2026-11-24); tight above (hero) and below (content). -->
         <div class="relative -mt-2 mb-2 flex items-center justify-center">
@@ -252,20 +253,20 @@ const WHATS_HOT = "What's Hot";
                   } @else if (optionsTabActive()) {
                     <p class="bp-caption text-secondary mt-1">Set this up on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
                   }
-                  <div class="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <!-- Static-width price fields (Liam 2026-12-08): the wider uniform column means the
+                       cost/unit/specify fields no longer need a stretchy fractional grid — fixed widths
+                       read cleaner and just wrap when the viewport is narrow. -->
+                  <div class="mt-2 flex flex-wrap items-end gap-4">
                     <!-- Pricing model (orthogonal to the sell mode): drives whether the base
                          cost shows (uniform) or moves to the tiers/style table (volume/each)
                          (Liam 2026-12-04, pV2-STORE-PRICING-MODE-01). -->
                     @if (showPricingDropdown()) {
-                      <app-edit-field [label]="pricingLabel()" type="select" density="page" [options]="pricingOptions()" [editing]="editing()" [value]="pricingMode()" (valueChange)="setPricing($event)" />
+                      <app-edit-field class="w-44" [label]="pricingLabel()" type="select" density="page" [options]="pricingOptions()" [editing]="editing()" [value]="pricingMode()" (valueChange)="setPricing($event)" />
                     }
                     <!-- Base cost only when 'uniform' (one price) — volume uses tiers, 'each' is per-style (Liam 2026-12-04). -->
                     @if (showBaseCost()) {
-                    <!-- When there's no Pricing dropdown (bundle/build/levels) the cost cell would be a
-                         lone 1/4 track with the use-estimate button squeezing the label onto two lines;
-                         span it across the free column so "Ballpark Cost (£)" sits on one line. -->
-                    <div [class]="showPricingDropdown() ? 'flex items-end gap-1' : 'flex items-end gap-1 lg:col-span-2'">
-                      <app-edit-field class="flex-1" [label]="'Ballpark Cost' + currencySuffix()" type="number" density="page" [editing]="editing()" [value]="form().base_price" (valueChange)="patch({ base_price: $event })" />
+                    <div class="flex items-end gap-1">
+                      <app-edit-field class="w-44" [label]="'Ballpark Cost' + currencySuffix()" type="number" density="page" [editing]="editing()" [value]="form().base_price" (valueChange)="patch({ base_price: $event })" />
                       @if (estimateTotal() !== null && editing()) {
                         <button type="button"
                                 class="mb-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-input)] text-muted transition-colors hover:bg-fill hover:text-[var(--theme-accent)]"
@@ -275,21 +276,21 @@ const WHATS_HOT = "What's Hot";
                       }
                     </div>
                     }
-                    <app-edit-field label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="patch({ unit: $event })" />
-                    <!-- 3rd column — the unit-driven field: Serves (platter) / Time unit (time)
-                         / Size (size). Exactly one, or none for each/per_guest. -->
+                    <app-edit-field class="w-44" label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="patch({ unit: $event })" />
+                    <!-- The unit-driven field: Serves (platter) / Time unit (time) / Size (size).
+                         Exactly one, or none for each/per_guest. -->
                     @switch (form().unit) {
                       @case ('platter') {
-                        <app-edit-field label="Serves" type="number" density="page" [editing]="editing()" [value]="form().serves" (valueChange)="patch({ serves: $event })" />
+                        <app-edit-field class="w-44" label="Serves" type="number" density="page" [editing]="editing()" [value]="form().serves" (valueChange)="patch({ serves: $event })" />
                       }
                       @case ('time') {
-                        <app-edit-field label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="editing()" [value]="form().time_unit" (valueChange)="patch({ time_unit: $event })" />
+                        <app-edit-field class="w-44" label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="editing()" [value]="form().time_unit" (valueChange)="patch({ time_unit: $event })" />
                       }
                       @case ('size') {
-                        <app-edit-field label="Size" type="select" density="page" [options]="sizeOptions()" [editing]="editing()" [value]="form().size" (valueChange)="patch({ size: $event })" />
+                        <app-edit-field class="w-44" label="Size" type="select" density="page" [options]="sizeOptions()" [editing]="editing()" [value]="form().size" (valueChange)="patch({ size: $event })" />
                       }
                       @case ('capacity') {
-                        <app-edit-field label="Max capacity (guests)" type="number" density="page" [editing]="editing()" [value]="form().capacity" (valueChange)="patch({ capacity: $event })" />
+                        <app-edit-field class="w-52" label="Max capacity (guests)" type="number" density="page" [editing]="editing()" [value]="form().capacity" (valueChange)="patch({ capacity: $event })" />
                       }
                     }
                   </div>
@@ -342,20 +343,24 @@ const WHATS_HOT = "What's Hot";
               @if (!isEdit && !createdId()) {
                 <p class="bp-body-small text-secondary mt-3">Add a name and category on the Listing tab first — you can add extras once the item is saved.</p>
               } @else {
-                <p class="bp-body-small text-secondary mt-3">Optional extras offered alongside this item — each is priced on its own and added as its own line.</p>
                 <!-- Group config — same as variants (label + how the buyer picks). -->
                 <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <app-edit-field label="Group label" density="page" [editing]="true" [value]="addonsMeta().label" (valueChange)="patchAddonsMeta({ label: $event })" />
                   <app-edit-field label="Show as" type="select" density="page" [options]="presentationOptions" [editing]="true" [value]="addonsMeta().presentation" (valueChange)="patchAddonsMeta({ presentation: $any($event) })" />
                   <app-edit-field label="Selection" type="select" density="page" [options]="selectOptions" [editing]="true" [value]="addonsMeta().select" (valueChange)="patchAddonsMeta({ select: $any($event) })" />
                 </div>
-                <!-- pV2-ADDONS-BUNDLE-REF-01 — curate a part by referencing one of your items
-                     (+ its variant), rather than hand-typing it. Lands as a part row below. -->
-                <div class="mt-3 flex justify-end">
-                  <button type="button" class="bp-btn-outline bp-body-small" (click)="partPickerOpen.set(true)">
-                    <lucide-icon name="layers" [size]="14" /> Add from catalogue
-                  </button>
-                </div>
+                <!-- Bordered, icon-labelled panel — consistent with Bundle Parts / Spaces /
+                     Packages so every child type reads the same (Liam 2026-12-08). -->
+                <div class="bp-qv-spec mt-4">
+                  <span class="bp-qv-spec__label"><lucide-icon name="shopping-cart" [size]="13" /> {{ addonsMeta().label || 'Extras' }}</span>
+                  <p class="bp-caption text-secondary mt-1">Optional extras offered alongside this item — each is priced on its own and added as its own line.</p>
+                  <!-- pV2-ADDONS-BUNDLE-REF-01 — curate a part by referencing one of your items
+                       (+ its variant), rather than hand-typing it. Lands as a part row below. -->
+                  <div class="mt-3 flex justify-end">
+                    <button type="button" class="bp-btn-outline bp-body-small" (click)="partPickerOpen.set(true)">
+                      <lucide-icon name="layers" [size]="14" /> Add from catalogue
+                    </button>
+                  </div>
                 <app-bundle-part-picker [(open)]="partPickerOpen" [supplierId]="bundleOrgId()" [excludeId]="itemId" (picked)="onPickChild(addons, selectedAddon, $event)" />
                 <app-item-children-editor
                   [rows]="addons()"
@@ -401,6 +406,7 @@ const WHATS_HOT = "What's Hot";
                     </div>
                   }
                 </ng-template>
+                </div>
               }
             }
           </div>
@@ -449,7 +455,7 @@ const WHATS_HOT = "What's Hot";
                      Levels only — a Single package is one price, no variants (Liam 2026-11-25). -->
                 @if (soldAs() === 'levels') {
                 <div class="bp-qv-spec">
-                  <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> Many Options</span>
+                  <span class="bp-qv-spec__label"><lucide-icon name="medal" [size]="13" /> Many Options</span>
                   @if (variantsSummary(); as vs) {
                     <dl class="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
                       @for (d of vs.dims; track d.name) {
@@ -500,7 +506,7 @@ const WHATS_HOT = "What's Hot";
                    the Add-ons tab. Same shared grid + catalogue picker as add-ons, different
                    signal/type (pV2-STORE-BUNDLE-01, Liam 2026-11-30). -->
               <div class="bp-qv-spec mt-4">
-                <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ bundlePartsLabel() }}</span>
+                <span class="bp-qv-spec__label"><lucide-icon [name]="soldAs() === 'build' ? 'wrench' : 'shopping-bag'" [size]="13" /> {{ bundlePartsLabel() }}</span>
                 <p class="bp-caption text-secondary mt-1">{{ bundlePartsHint() }}</p>
                 <div class="mt-3 flex justify-end">
                   <button type="button" class="bp-btn-outline bp-body-small" (click)="partPickerOpen.set(true)">
@@ -514,7 +520,7 @@ const WHATS_HOT = "What's Hot";
                   label="part"
                   presentation="picklist"
                   [showColor]="false"
-                  [showCost]="!bundleLockDefault() || soldAs() === 'build'"
+                  [showCost]="soldAs() === 'bundle' || soldAs() === 'build'"
                   [estimateEdit]="soldAs() === 'build'"
                   [currencySuffix]="currencySuffix()"
                   [unitOptions]="unitOptions()"
@@ -562,7 +568,7 @@ const WHATS_HOT = "What's Hot";
                    Each room is a pick-and-quantity line in the shopper's cart. Label +
                    presentation ride packagesMeta (soldAs lives there). -->
               <div class="bp-qv-spec mt-4">
-                <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ packagesMeta().label || 'Space' }}</span>
+                <span class="bp-qv-spec__label"><lucide-icon name="map-pin" [size]="13" /> {{ packagesMeta().label || 'Space' }}</span>
                 <p class="bp-caption text-secondary mt-1">Add the rooms or areas a buyer can book — each becomes a pick-and-quantity line in their cart. Set a capacity per space.</p>
                 <div class="mt-3">
                   <app-edit-field label="Group label" density="page" [editing]="true" [value]="packagesMeta().label" (valueChange)="patchPackagesMeta({ label: $event })" />
@@ -618,7 +624,7 @@ const WHATS_HOT = "What's Hot";
                    seeded by "How is this sold?" above. One mechanism for packages / options /
                    sizes / spaces. (Package + Volume shows this with free-pick/no-cost — Piece B.) -->
               <div class="bp-qv-spec mt-4">
-                <span class="bp-qv-spec__label"><lucide-icon name="layers" [size]="13" /> {{ packagesMeta().label || 'Package' }}</span>
+                <span class="bp-qv-spec__label"><lucide-icon name="package" [size]="13" /> {{ packagesMeta().label || 'Package' }}</span>
                 <!-- Group config: what it's called + how the buyer picks (pV2-STORE-PACKAGES-01). -->
                 <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <app-edit-field label="Group label" density="page" [editing]="true" [value]="packagesMeta().label" (valueChange)="patchPackagesMeta({ label: $event })" />
