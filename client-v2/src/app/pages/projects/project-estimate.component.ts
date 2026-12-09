@@ -315,6 +315,7 @@ import { ProjectCategoryBucket } from '../../core/projects/project.types';
                         [extrasTotal]="addonsRawTotal(l.id)" [addonCount]="addonsFor(l.id).length"
                         (select)="selectLine(l)"
                         (qtyChange)="onQtyChange(l.id, $event)"
+                        (periodsChange)="onPeriodsChange(l.id, $event)"
                         (installToggle)="toggleInstall(l)"
                         (options)="optionsLine.set(l)"
                         (remove)="removeLine(l)" />
@@ -444,7 +445,7 @@ import { ProjectCategoryBucket } from '../../core/projects/project.types';
 
     <!-- Quick View — read-only (the line is already in the ballpark). -->
     <app-quick-view-dialog [item]="quickItem()" [showAdd]="false" [preselectVariant]="quickVariant()"
-      [editLineId]="quickLineId()" [initialExtras]="quickExtras()" [initialQty]="quickQty()" [initialInstalled]="quickInstalled()" (update)="onBundleUpdate($event)" (close)="closeQuickView()" />
+      [editLineId]="quickLineId()" [initialExtras]="quickExtras()" [initialQty]="quickQty()" [initialPeriods]="quickPeriods()" [initialInstalled]="quickInstalled()" (update)="onBundleUpdate($event)" (close)="closeQuickView()" />
 
     <!-- Add Custom Line Item modal (Final view). -->
     @if (adding()) {
@@ -582,6 +583,9 @@ export class ProjectEstimateComponent {
   protected readonly quickLineId = signal<string | null>(null);
   protected readonly quickExtras = signal<AddedAddon[]>([]);
   protected readonly quickQty = signal<number>(1);
+  /** pV2-STORE-QTY-TIME-01 — the opened line's current duration (periods), seeding the
+   *  quick-view "How long" stepper on a time line. */
+  protected readonly quickPeriods = signal<number>(1);
   /** The opened line's current install opt-in — seeds the quick-view's Optional-services
    *  checkbox + install row so the edit view reflects the saved state (Liam 2026-11-30). */
   protected readonly quickInstalled = signal<boolean>(false);
@@ -593,6 +597,7 @@ export class ProjectEstimateComponent {
     this.quickVariant.set(l.variant?.values ?? null);
     this.quickLineId.set(l.id);
     this.quickQty.set(l.quantity ?? 1);
+    this.quickPeriods.set(l.periods ?? 1);
     this.quickInstalled.set(isInstalled(l));
     this.quickExtras.set(this.addonsFor(l.id).map((a) => ({
       id: a.itemId, name: a.name ?? '', cost: a.basePrice ?? 0, unit: a.unit ?? null, timeUnit: null, qty: a.quantity ?? 1,
@@ -611,10 +616,10 @@ export class ProjectEstimateComponent {
 
   /** "Update ballpark" from the quick-view — reconcile the parent line's add-on bundle to
    *  the edited set, then pull the fresh lines + cascade (pV2-ADDONS-02 full edit). */
-  protected async onBundleUpdate(e: { lineId: string; quantity: number; extras: { itemId: string; quantity: number }[]; installed: boolean }): Promise<void> {
+  protected async onBundleUpdate(e: { lineId: string; quantity: number; periods?: number; extras: { itemId: string; quantity: number }[]; installed: boolean }): Promise<void> {
     this.closeQuickView();
     try {
-      await firstValueFrom(this.projects.setLineExtras(this.projectId(), e.lineId, e.quantity, e.extras, e.installed));
+      await firstValueFrom(this.projects.setLineExtras(this.projectId(), e.lineId, e.quantity, e.extras, e.installed, e.periods));
       this.lines.reload();
       this.est.reload();
     } catch (err) {
@@ -655,6 +660,21 @@ export class ProjectEstimateComponent {
     } catch (err) {
       this.rows.set(before);
       this.toast.add({ severity: 'error', summary: "Couldn't update the quantity — please try again.", detail: errorDetail(err), life: 4000 });
+    }
+  }
+
+  /** pV2-STORE-QTY-TIME-01 — inline duration (HOW LONG / periods) edit on a `time`
+   *  line's TIME stepper. Optimistic + revert on failure; the cascade recomputes via
+   *  lineCost() (rate × qty × periods), so totals follow automatically. */
+  protected async onPeriodsChange(lineId: string, periods: number): Promise<void> {
+    const before = this.rows();
+    this.rows.update((ls) => ls.map((l) => (l.id === lineId ? { ...l, periods } : l)));
+    try {
+      await firstValueFrom(this.projects.setQuoteItemPeriods(this.projectId(), lineId, periods));
+      this.est.reload();
+    } catch (err) {
+      this.rows.set(before);
+      this.toast.add({ severity: 'error', summary: "Couldn't update the duration — please try again.", detail: errorDetail(err), life: 4000 });
     }
   }
 

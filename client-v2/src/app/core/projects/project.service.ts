@@ -154,10 +154,12 @@ export class ProjectService {
     quantity?: number,
     extras?: { itemId: string; quantity: number }[],
     installed?: boolean,
+    periods?: number,
   ): Observable<QuoteLine> {
     // extras (pV2-ADDONS-02) → each a `kind='addon'` line added in the same request.
     // installed (Liam 2026-11-30) → opt-in to the item's optional install service at add time.
-    return this.api.post<QuoteLine>(`/api/projects-v2/${projectId}/items`, { itemId, variant, quantity, extras, installed });
+    // periods (pV2-STORE-QTY-TIME-01) → HOW LONG (duration) for a `time` line.
+    return this.api.post<QuoteLine>(`/api/projects-v2/${projectId}/items`, { itemId, variant, quantity, extras, installed, periods });
   }
 
   /** pV2-ADDONS-02 full edit — reconcile a parent line's add-on bundle to this complete
@@ -168,10 +170,12 @@ export class ProjectService {
     quantity: number,
     extras: { itemId: string; quantity: number }[],
     installed?: boolean,
+    periods?: number,
   ): Observable<QuoteLine> {
     // quantity = the parent line's qty; extras = the complete desired add-on set;
     // installed (Liam 2026-11-30) = the Optional-services opt-in, persisted on the parent.
-    return this.api.put<QuoteLine>(`/api/projects-v2/${projectId}/items/${lineId}/extras`, { quantity, extras, installed });
+    // periods (pV2-STORE-QTY-TIME-01) = the parent's HOW LONG (duration) on a `time` line.
+    return this.api.put<QuoteLine>(`/api/projects-v2/${projectId}/items/${lineId}/extras`, { quantity, extras, installed, periods });
   }
 
   /** pV2-INVITE-SUPPLIER-01 — the project's category buckets (invite dialog). */
@@ -262,6 +266,12 @@ export class ProjectService {
    *  catalogue item_id. */
   setQuoteItemQuantity(projectId: string, lineId: string, quantity: number): Observable<QuoteLine> {
     return this.api.patch<QuoteLine>(`/api/projects-v2/${projectId}/items/${lineId}`, { quantity });
+  }
+
+  /** pV2-STORE-QTY-TIME-01 — set a `time` line's HOW LONG (duration / periods),
+   *  independently of quantity (HOW MANY). `lineId` = project_items ROW id. */
+  setQuoteItemPeriods(projectId: string, lineId: string, periods: number): Observable<QuoteLine> {
+    return this.api.patch<QuoteLine>(`/api/projects-v2/${projectId}/items/${lineId}`, { periods });
   }
 
   /** pV2-CART-01 — persist a line's Install choice (true/false, or null to

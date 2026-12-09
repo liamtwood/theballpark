@@ -53,8 +53,12 @@ function lineTotalSql({ current = null, ref = null, base = null, flat = false } 
   const unit = parts.length > 1 ? `COALESCE(${parts.join(', ')})` : (parts[0] || '0');
   const ic = 'COALESCE(pi.install_cost, i.install_cost)';
   const iu = 'COALESCE(pi.install_unit, i.install_unit)';
+  // pV2-STORE-QTY-TIME-01 — rental = unit × COUNT (pi.quantity) × DURATION
+  // (COALESCE(pi.periods, 1); only a `time` line sets periods). Install is a
+  // one-time setup on ONE period's base (unit × qty), so it is NOT × periods —
+  // mirrors line-pricing.js lineTotal exactly (the golden test proves parity).
   const perUnit = `
-  COALESCE(${unit}, 0) * pi.quantity
+  COALESCE(${unit}, 0) * pi.quantity * COALESCE(pi.periods, 1)
   + CASE
       WHEN NOT COALESCE(pi.installed, true) OR ${ic} IS NULL THEN 0
       WHEN ${iu} = 'per_order'  THEN ${ic}

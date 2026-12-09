@@ -70,13 +70,11 @@ import { StatusPillComponent } from '../../shared/status-pill/status-pill.compon
     </div>
 
     <!-- QTY — the container count ("how many"). A package's counts live on its add-ons,
-         so its cell is empty. For a TIME item the editable number is the duration and
-         lives in the TIME cell, so QTY reads a static × 1 (a separate, editable count
-         lands with the container model). The rate stacks here for count units. -->
+         so its cell is empty. pV2-STORE-QTY-TIME-01: a TIME line now also has an editable
+         count here (how many items), and its duration lives separately in the TIME cell.
+         The rate stacks here for count units; for a time line it stacks under TIME. -->
     @if (isPackage()) {
       <span></span>
-    } @else if (isTime()) {
-      <span class="bp-body-small text-secondary" title="One — set the duration under Time">× 1</span>
     } @else {
       <div class="flex min-w-0 flex-col items-start gap-1">
         @if (canEdit()) {
@@ -87,25 +85,26 @@ import { StatusPillComponent } from '../../shared/status-pill/status-pill.compon
         } @else {
           <span class="bp-body-small text-secondary" title="Out for quote — change it in the inbox">× {{ line().quantity }}</span>
         }
-        @if (line().basePrice != null) {
+        @if (!isTime() && displayUnit() > 0) {
           <span class="bp-meta truncate text-secondary">{{ displayUnit() | currency: cur() : 'symbol' : rateDigits() }}@if (unitLabel(); as u) {&nbsp;{{ u }}}</span>
         }
       </div>
     }
 
-    <!-- TIME — a persistent column (D12): valued only when the BASE unit is time. Holds
-         the editable duration + its per-time rate; blank for count units. The duration
-         is today's single quantity field; QTY/TIME split cleanly when the model lands. -->
+    <!-- TIME — a persistent column: valued only when the BASE unit is time. Holds the
+         editable DURATION (periods) + its per-time rate; blank for count units.
+         pV2-STORE-QTY-TIME-01 — the duration is now its own field (periods), independent
+         of the QTY count; the TIME stepper writes periods via periodsChange. -->
     @if (!isPackage() && isTime()) {
       <div class="flex min-w-0 flex-col items-start gap-1">
         @if (canEdit()) {
-          <app-qty-input [value]="line().quantity" [label]="(line().name ?? 'item') + ' duration'"
-                         (click)="$event.stopPropagation()" (qtyCommit)="qtyChange.emit($event)" />
+          <app-qty-input [value]="line().periods ?? 1" [label]="(line().name ?? 'item') + ' duration'"
+                         (click)="$event.stopPropagation()" (qtyCommit)="periodsChange.emit($event)" />
         } @else {
-          <span class="bp-body-small text-secondary" title="Out for quote — change it in the inbox">{{ line().quantity }}</span>
+          <span class="bp-body-small text-secondary" title="Out for quote — change it in the inbox">{{ line().periods ?? 1 }}</span>
         }
         <span class="bp-meta text-secondary">{{ timeUnitLabel() }}</span>
-        @if (line().basePrice != null) {
+        @if (displayUnit() > 0) {
           <span class="bp-meta truncate text-secondary">{{ displayUnit() | currency: cur() : 'symbol' : rateDigits() }}@if (unitLabel(); as u) {&nbsp;{{ u }}}</span>
         }
       </div>
@@ -175,6 +174,8 @@ export class EstimateItemRowComponent {
   readonly cur = input.required<string>();
   readonly select = output<void>();
   readonly qtyChange = output<number>();
+  /** pV2-STORE-QTY-TIME-01 — HOW LONG: the TIME stepper emits the new duration (periods). */
+  readonly periodsChange = output<number>();
   readonly installToggle = output<void>();
   readonly remove = output<void>();
   readonly options = output<void>();
@@ -198,14 +199,14 @@ export class EstimateItemRowComponent {
   /** Bold the pill when the line is on the agency (the supplier sent last) — Liam 2026-10-30. */
   protected needsYou(): boolean { return needsYou(this.line(), 'buyer'); }
   protected unitText(): string { return unitPlain(this.line().unit); }
-  /** A time-based line (unit 'time') — its editable number is a DURATION, shown in the
-   *  TIME column; count reads × 1 until the container model splits qty/time (D12). */
+  /** A time-based line (unit 'time') — HOW MANY lives in QTY (quantity) and HOW LONG
+   *  in TIME (periods); the TIME stepper edits periods (pV2-STORE-QTY-TIME-01). */
   protected readonly isTime = computed(() => this.line().unit === 'time');
-  /** The duration unit, pluralised off the current quantity — "week" / "weeks",
-   *  "night" / "nights" (item_time_unit values pluralise with a plain +s). */
+  /** The duration unit, pluralised off the current DURATION (periods) — "week" /
+   *  "weeks", "night" / "nights" (item_time_unit values pluralise with a plain +s). */
   protected timeUnitLabel(): string {
     const tu = this.line().timeUnit || 'period';
-    return (this.line().quantity ?? 1) === 1 ? tu : `${tu}s`;
+    return (this.line().periods ?? 1) === 1 ? tu : `${tu}s`;
   }
   /** The per-unit rate suffix — the SHARED label ("per week", "per guest", "" for each), so
    *  'time' resolves to its timeUnit (not the raw "time") and per_guest reads once, not

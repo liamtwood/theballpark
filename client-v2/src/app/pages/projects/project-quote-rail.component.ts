@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import { CurrencyPipe } from '@angular/common';
 import { LucideAngularModule } from 'lucide-angular';
 import { EstimateBreakdown, QuoteLine, groupByCategory, bySupplier, topLines, addonsByParent } from '../../core/projects/project.types';
-import { QtyInputComponent } from './qty-input.component';
 import { isDeclined, lineCost, unitPrice } from './quote-line.util';
 
 /** pV2-PROJECTS-02 slice 2 — the Project Quote rail (Amazon-style cart): a
@@ -13,7 +12,7 @@ import { isDeclined, lineCost, unitPrice } from './quote-line.util';
 @Component({
   selector: 'app-project-quote-rail',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CurrencyPipe, LucideAngularModule, QtyInputComponent],
+  imports: [CurrencyPipe, LucideAngularModule],
   host: { class: 'bp-card block p-4' },
   template: `
     <div class="flex items-center justify-between gap-2">
@@ -58,12 +57,22 @@ import { isDeclined, lineCost, unitPrice } from './quote-line.util';
                 @for (l of sg.items; track l.id) {
                 <!-- Name gets the full column width on its own row (no thumb —
                      the cart is narrow); price + qty stepper sit below. -->
-                <li class="flex flex-col gap-1.5 border-b border-hairline py-2.5 last:border-b-0">
+                <!-- View-only cart (Liam 2026-12-09): each line is just name + line total +
+                     remove. Qty/Time editing lives in the estimate ("Go to Ballpark"); a
+                     stepper here is ambiguous once count and duration are separate. -->
+                <li class="flex flex-col gap-1 border-b border-hairline py-2.5 last:border-b-0">
                   <div class="flex items-start justify-between gap-2">
-                    <span class="line-clamp-2 text-lg font-semibold leading-snug text-text">{{ l.name }}</span>
-                    <button type="button" class="-mr-1 shrink-0 rounded-md p-1 text-muted hover:bg-fill hover:text-text" [attr.aria-label]="'Remove ' + l.name" (click)="removed.emit(l.id)">
-                      <lucide-icon name="x" [size]="15" />
-                    </button>
+                    <span class="line-clamp-2 min-w-0 flex-1 text-lg font-semibold leading-snug text-text">{{ l.name }}</span>
+                    <div class="flex shrink-0 items-start gap-1.5">
+                      @if (priced(l) || isPackage(l)) {
+                        <span class="bp-body-small font-semibold tabular-nums text-text">{{ railBundle(l) | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
+                      } @else {
+                        <span class="bp-body-small text-secondary">POA</span>
+                      }
+                      <button type="button" class="-mr-1 rounded-md p-1 text-muted hover:bg-fill hover:text-text" [attr.aria-label]="'Remove ' + l.name" (click)="removed.emit(l.id)">
+                        <lucide-icon name="x" [size]="15" />
+                      </button>
+                    </div>
                   </div>
                   @if (l.variant?.label) {
                     <span class="bp-meta text-secondary">{{ l.variant!.label }}</span>
@@ -71,25 +80,6 @@ import { isDeclined, lineCost, unitPrice } from './quote-line.util';
                   @if (addonCountFor(l.id); as n) {
                     <!-- pV2-ADDONS-02 — the add-ons fold into the bundle total; this hint says so. -->
                     <span class="bp-meta text-secondary"><lucide-icon name="plus" [size]="11" class="mr-0.5 inline align-[-1px]" />includes {{ n }} add-on{{ n === 1 ? '' : 's' }}</span>
-                  }
-                  <!-- A package has no per-unit price or qty of its own — those live on its
-                       add-on lines; only the rolled-up total shows (pV2-ADDONS-02). -->
-                  @if (!isPackage(l)) {
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="bp-body-small text-secondary">{{ priced(l) ? (railUnit(l) | currency: 'GBP' : 'symbol' : '1.0-2') : 'POA' }}{{ l.unit ? ' / ' + l.unit : '' }}</span>
-                      <app-qty-input
-                        class="shrink-0"
-                        [value]="l.quantity"
-                        [label]="l.name"
-                        (click)="$event.stopPropagation()"
-                        (qtyCommit)="qtyChanged.emit({ lineId: l.id, quantity: $event })"
-                      />
-                    </div>
-                  }
-                  @if (priced(l) || isPackage(l)) {
-                    <div class="flex justify-end">
-                      <span class="bp-body-small font-semibold tabular-nums text-text">{{ railBundle(l) | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
-                    </div>
                   }
                 </li>
                 }
@@ -110,7 +100,6 @@ export class ProjectQuoteRailComponent {
   /** pV2-PRICING-SSOT-01 Part E — both carry the project_items ROW id
    *  (`l.id`), the one key every per-line mutation uses. */
   readonly removed = output<string>();
-  readonly qtyChanged = output<{ lineId: string; quantity: number }>();
   readonly checkout = output<void>();
   /** Close the cart panel (X in the header). */
   readonly close = output<void>();
@@ -158,7 +147,6 @@ export class ProjectQuoteRailComponent {
 
   /** Marked-up, tier-aware per-unit price for a cart line (reconciles with
    *  railTotal: unit × qty ≈ total). */
-  protected railUnit(l: QuoteLine): number { return unitPrice(l) * this.markup(); }
   /** Marked-up line total for a cart line (pV2-PRICING-SSOT-01 lineCost). */
   protected railTotal(l: QuoteLine): number { return lineCost(l) * this.markup(); }
   /** The marked-up BUNDLE total shown on the parent row — the line plus its add-ons

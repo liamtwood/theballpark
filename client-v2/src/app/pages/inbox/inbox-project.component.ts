@@ -789,6 +789,7 @@ export class InboxProjectComponent {
       baseCost: it.unitPriceRef ?? null,
       unit: it.unit ?? null,
       quantity: it.quantity ?? null,
+      periods: it.line?.periods ?? null,
       currentTotal: it.priceCurrent ?? it.priceRef ?? null,
       // A flat-priced line has no per-unit cost — reopen the Suggest form with a
       // blank New cost (+ the flat Total), matching how it was stored.
@@ -1400,6 +1401,8 @@ export class InboxProjectComponent {
     return lineTotal({
       priceCurrent: rate,
       quantity: it.quantity ?? 1,
+      // pV2-STORE-QTY-TIME-01 — HOW LONG from the embedded line (time items only; null ⇒ 1).
+      periods: it.line?.periods ?? null,
       installed: it.installed,
       installCost: ic,
       installUnit: it.installUnit,

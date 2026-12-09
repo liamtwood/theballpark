@@ -40,7 +40,7 @@ const SURFACES = {
     input: (c) => ({
       priceCurrent: c.price_current, basePrice: c.base_price, priceTiers: c.tiers,
       variantUpcharge: c.variant_upcharge,
-      quantity: c.quantity, installed: c.installed,
+      quantity: c.quantity, periods: c.periods, installed: c.installed,
       installCost: pick(c.pi_install_cost, c.i_install_cost),
       installUnit: pick(c.pi_install_unit, c.i_install_unit),
       flatTotal: c.flat_total, honourFlat: true,
@@ -50,7 +50,7 @@ const SURFACES = {
     sql: { current: 'pi.price_current', ref: 'pi.price_ref', flat: true },
     input: (c) => ({
       priceCurrent: c.price_current, priceRef: c.price_ref,
-      quantity: c.quantity, installed: c.installed,
+      quantity: c.quantity, periods: c.periods, installed: c.installed,
       installCost: pick(c.pi_install_cost, c.i_install_cost),
       installUnit: pick(c.pi_install_unit, c.i_install_unit),
       flatTotal: c.flat_total, honourFlat: true,
@@ -60,7 +60,7 @@ const SURFACES = {
     sql: { ref: 'pi.price_ref' },
     input: (c) => ({
       priceRef: c.price_ref,
-      quantity: c.quantity, installed: c.installed,
+      quantity: c.quantity, periods: c.periods, installed: c.installed,
       installCost: pick(c.pi_install_cost, c.i_install_cost),
       installUnit: pick(c.pi_install_unit, c.i_install_unit),
       honourFlat: false,
@@ -79,7 +79,7 @@ const TIERS = [
 // Case matrix (Part C). Each case is a synthetic pi/i row; `surfaces` says which
 // surfaces to assert it on (a case with base+tiers is meaningless on original).
 const base = {
-  quantity: 1, price_current: null, price_ref: null, base_price: null,
+  quantity: 1, periods: null, price_current: null, price_ref: null, base_price: null,
   flat_total: null, installed: null, pi_install_cost: null, pi_install_unit: null,
   i_install_cost: null, i_install_unit: null, tiers: null, variant_upcharge: null,
 };
@@ -109,6 +109,17 @@ const CASES = [
   // NULL base + upcharge: an absolute-priced variant (Silver etc.) whose price lives entirely in
   // the upcharge. Guards the SQL NULL-arithmetic drift (NULL + upcharge = NULL) — Liam 2026-11-27.
   { name: 'variant upcharge, NULL base (absolute variant)', on: ['estimate'], row: { variant_upcharge: 5962.41, quantity: 1 } },
+  // pV2-STORE-QTY-TIME-01 — HOW MANY × HOW LONG. `periods` (duration) multiplies the
+  // rental only; the tier keys off `quantity` (count), and install does NOT scale with periods.
+  { name: 'time rental: count × periods', on: ['estimate'], row: { base_price: 1700, quantity: 2, periods: 3 } }, // 1700×2×3 = 10200
+  { name: 'time rental: single truck, many weeks', on: ['estimate'], row: { base_price: 1700, quantity: 1, periods: 5 } }, // 8500
+  { name: 'time tier keys off count, not periods (10 chairs/2wk)', on: ['estimate'], row: { base_price: 3.75, tiers: TIERS, quantity: 100, periods: 2 } }, // 2.99×100×2 = 598
+  { name: 'time tier: 1 chair, 100 weeks (no bulk discount)', on: ['estimate'], row: { base_price: 3.75, tiers: TIERS, quantity: 1, periods: 100 } }, // 3.75×1×100 = 375
+  { name: 'periods × percentage install (setup on one period)', on: ['estimate'], row: { base_price: 10, quantity: 4, periods: 2, pi_install_cost: 12.5, pi_install_unit: 'percentage' } }, // 80 + (40×0.125)=5 → 85
+  { name: 'periods × per_order install (flat once)', on: ['estimate'], row: { base_price: 10, quantity: 4, periods: 3, pi_install_cost: 25, pi_install_unit: 'per_order' } }, // 120 + 25 = 145
+  { name: 'periods × per_item install (once per item)', on: ['estimate'], row: { base_price: 10, quantity: 4, periods: 3, pi_install_cost: 3, pi_install_unit: 'per_item' } }, // 120 + 12 = 132
+  { name: 'periods on negotiated (revised)', on: ['estimate', 'revised'], row: { base_price: 3, price_current: 5, quantity: 4, periods: 2 } }, // 5×4×2 = 40
+  { name: 'periods ignored under flat_total', on: ['estimate'], row: { base_price: 10, quantity: 4, periods: 3, flat_total: 999 } }, // 999
 ];
 
 const SQL = Object.fromEntries(Object.entries(SURFACES).map(([k, v]) => [k, lineTotalSql(v.sql)]));
@@ -118,7 +129,8 @@ function query(pool, surface, c) {
     WITH pi AS (
       SELECT $1::numeric AS quantity, $2::numeric AS price_current, $3::numeric AS price_ref,
              $4::numeric AS base_price, $5::numeric AS flat_total, $6::boolean AS installed,
-             $7::numeric AS install_cost, $8::text AS install_unit, $12::jsonb AS variant
+             $7::numeric AS install_cost, $8::text AS install_unit, $12::jsonb AS variant,
+             $13::numeric AS periods
     ), i AS (
       SELECT $9::jsonb AS attributes, $10::numeric AS install_cost, $11::text AS install_unit
     )
@@ -129,6 +141,7 @@ function query(pool, surface, c) {
     c.tiers ? JSON.stringify({ price_tiers: c.tiers }) : null,
     c.i_install_cost, c.i_install_unit,
     c.variant_upcharge != null ? JSON.stringify({ upcharge: c.variant_upcharge }) : null,
+    c.periods,
   ]);
 }
 

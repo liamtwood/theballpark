@@ -24,6 +24,8 @@ const ItemAddSchema = z.object({
   itemId: z.string().uuid(),
   variant: VariantSchema.optional(),
   quantity: z.number().int().positive().optional(),
+  // pV2-STORE-QTY-TIME-01 — HOW LONG (duration) for a `time` line; omitted = the unit default.
+  periods: z.number().int().positive().optional(),
   extras: z.array(ExtraSchema).max(50).optional(),
   // Opt-in to the item's optional install service at add time (Liam 2026-11-30) — the
   // configure "Optional services" checkbox. Omitted/false = the line default (install off).
@@ -34,6 +36,8 @@ const ItemAddSchema = z.object({
  *  complete desired set, and set the parent's qty (pV2-ADDONS-02 full edit). */
 const ExtrasUpdateSchema = z.object({
   quantity: z.number().int().positive().optional(),
+  // pV2-STORE-QTY-TIME-01 — HOW LONG (duration) on the parent `time` line.
+  periods: z.number().int().positive().optional(),
   extras: z.array(ExtraSchema).max(50),
   // Optional-services opt-in, persisted on the parent line (Liam 2026-11-30).
   installed: z.boolean().optional(),
@@ -58,9 +62,11 @@ const CustomItemSchema = z.object({
 /** PATCH /:id/items/:lineId — quantity and/or install choice. */
 const ItemPatchSchema = z.object({
   quantity: z.number().int().positive().optional(),
+  // pV2-STORE-QTY-TIME-01 — HOW LONG (duration) for a `time` line; edited by the estimate TIME stepper.
+  periods: z.number().int().positive().optional(),
   installed: z.boolean().nullable().optional(),
-}).refine((b) => b.quantity !== undefined || b.installed !== undefined, {
-  message: 'Provide quantity or installed',
+}).refine((b) => b.quantity !== undefined || b.periods !== undefined || b.installed !== undefined, {
+  message: 'Provide quantity, periods or installed',
 });
 
 /** PATCH /:id/items/:itemId/details — free-text + agent-editable fields. */

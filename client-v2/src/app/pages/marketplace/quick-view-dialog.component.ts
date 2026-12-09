@@ -16,6 +16,7 @@ import { ItemVariantPickerComponent } from '../../shared/catalogue/item-variant-
 import { AddonMultipickerComponent, AddedAddon } from '../../shared/catalogue/addon-multipicker.component';
 import { CollectionStripComponent, Strip } from '../../shared/catalogue/collection-strip.component';
 import { allVariantImages, variantMatrixFor, childrenOfType, unitLabelFor } from '../../shared/catalogue/variants.util';
+import { tierUnitPrice } from '@ballpark/line-pricing';
 import { SupplierProfilePaneComponent } from './supplier-profile-pane.component';
 
 /** Add-to-ballpark payload — the item + the chosen variant (pV2-STORE-VARIANTS-
@@ -23,8 +24,11 @@ import { SupplierProfilePaneComponent } from './supplier-profile-pane.component'
 export interface QuickAddEvent {
   id: string;
   variant: { values: Record<string, string>; upcharge: number; label: string } | null;
-  /** Quantity chosen in the dialog (≥1). */
+  /** HOW MANY — the count chosen in the dialog (≥1). */
   quantity: number;
+  /** pV2-STORE-QTY-TIME-01 — HOW LONG: the duration (periods) for a `time` item;
+   *  omitted for non-time items (⇒ 1 in the formula). */
+  periods?: number;
   /** Chosen add-ons (pV2-ADDONS-02) — each becomes its own `kind='addon'` cart line.
    *  Empty / omitted when none picked. */
   extras?: { itemId: string; quantity: number }[];
@@ -241,6 +245,7 @@ type Pane = 'item' | 'supplier';
                       <app-addon-multipicker [addons]="addonChildren()" [spaces]="spaceChildren()" [bundleParts]="bundleChildren()" [label]="addonLabel()" [spacesLabel]="spacesLabel()"
                                              [initial]="initialExtras()"
                                              [parentLine]="parentCartLine()" [parentQty]="qty()" (parentQtyChange)="qty.set($event)"
+                                             [parentIsTime]="isTimeItem()" [parentPeriods]="periods()" [parentPeriodsLabel]="periodsLabel()" (parentPeriodsChange)="periods.set($event)"
                                              [installCost]="it.installCost ?? null" [installUnit]="it.installUnit ?? null" [installOn]="installOptIn()"
                                              (imageChange)="onVariantImage($event)" />
                     }
@@ -249,7 +254,7 @@ type Pane = 'item' | 'supplier';
                   @if (tiers().length) {
                     <hr class="bp-qv2__rule" />
                     <div>
-                      <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing</span>
+                      <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing@if (tierPriceUnit()) {&nbsp;· {{ tierPriceUnit() }}}</span>
                       <dl class="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5">
                         @for (t of tiers(); track $index) {
                           <dt class="bp-body-small text-secondary">{{ t.min }}@if (t.max != null) {–{{ t.max }}} @else {+}</dt>
@@ -316,9 +321,10 @@ type Pane = 'item' | 'supplier';
               <lucide-icon name="octagon-x" [size]="15" /> Reject
             </button>
           }
-          @if (showAdd() && !hasCart()) {
-            <!-- Footer Qty only for items with NO item-cart; when there ARE parts/add-ons the
-                 parent's qty stepper lives in the cart's parent row instead (Liam 2026-11-28). -->
+          @if (showAdd() && (!hasCart() || isTimeItem())) {
+            <!-- Footer Qty = the COUNT (how many). pV2-STORE-QTY-TIME-01: a time item also
+                 gets a DURATION stepper (periods) + its unit ("Weeks"). With a cart the
+                 duration lives in the cart's parent row, so only Qty shows here. -->
             <div class="flex items-center gap-1.5">
               <span class="bp-field-label">Qty</span>
               <button type="button" class="bp-qty-step" aria-label="Decrease quantity" (click)="stepQty(-1)"><lucide-icon name="minus" [size]="13" /></button>
@@ -326,6 +332,15 @@ type Pane = 'item' | 'supplier';
                      [value]="qty()" (input)="setQty($any($event.target).value)" aria-label="Quantity" />
               <button type="button" class="bp-qty-step" aria-label="Increase quantity" (click)="stepQty(1)"><lucide-icon name="plus" [size]="13" /></button>
             </div>
+            @if (isTimeItem() && !hasCart()) {
+              <div class="flex items-center gap-1.5">
+                <button type="button" class="bp-qty-step" aria-label="Decrease duration" (click)="stepPeriods(-1)"><lucide-icon name="minus" [size]="13" /></button>
+                <input type="number" min="1" step="1" inputmode="numeric" class="bp-input-field text-center" style="width: 4rem;"
+                       [value]="periods()" (input)="setPeriods($any($event.target).value)" aria-label="Duration" />
+                <button type="button" class="bp-qty-step" aria-label="Increase duration" (click)="stepPeriods(1)"><lucide-icon name="plus" [size]="13" /></button>
+                <span class="bp-meta text-secondary">{{ periodsLabel() }}</span>
+              </div>
+            }
           }
           <button type="button" class="bp-btn--secondary" (click)="close.emit()">Close</button>
           @if (editLineId() && hasCart()) {
@@ -520,6 +535,9 @@ export class QuickViewDialogComponent {
   /** The parent line's CURRENT qty when editing a project item — seeds the cart's parent-row
    *  stepper so Update doesn't reset it. Null / add flow = start at 1 (pV2-ADDONS-02). */
   readonly initialQty = input<number | null>(null);
+  /** pV2-STORE-QTY-TIME-01 — the line's CURRENT duration (periods) when editing a `time`
+   *  line, so the "How long" stepper seeds from the saved value. Null / add flow = 1. */
+  readonly initialPeriods = input<number | null>(null);
   /** The line's CURRENT install opt-in when editing — seeds the Optional-services checkbox so
    *  it reflects the saved state (not a stale unchecked), and shows the install row (Liam 2026-11-30). */
   readonly initialInstalled = input<boolean>(false);
@@ -527,7 +545,7 @@ export class QuickViewDialogComponent {
   readonly add = output<QuickAddEvent>();
   /** pV2-ADDONS-02 — the edited bundle: the parent's new qty + the complete desired add-on set,
    *  applied by the host via setLineExtras. Emitted from the "Update ballpark" action. */
-  readonly update = output<{ lineId: string; quantity: number; extras: { itemId: string; quantity: number }[]; installed: boolean }>();
+  readonly update = output<{ lineId: string; quantity: number; periods?: number; extras: { itemId: string; quantity: number }[]; installed: boolean }>();
 
   // ── In-dialog navigation (pV2-ADDONS-02) ──────────────────────────────────
   // `item` is the ENTRY item (host-owned). Following a collection/related LINK pushes the
@@ -567,7 +585,8 @@ export class QuickViewDialogComponent {
       ? { values: c.values, upcharge: Math.round((c.price - base) * 100) / 100, label: this.chosenLabel() }
       : null;
     // Extras ride along (pV2-ADDONS-02) — only those with a catalogue id are sellable lines.
-    this.add.emit({ id: it.id, variant, quantity: this.qty(), extras: this.pickedExtras(), installed: this.installOptIn() });
+    // periods (pV2-STORE-QTY-TIME-01) — HOW LONG, only for a time item (else omitted ⇒ 1).
+    this.add.emit({ id: it.id, variant, quantity: this.qty(), periods: this.isTimeItem() ? this.periods() : undefined, extras: this.pickedExtras(), installed: this.installOptIn() });
   }
 
   /** The picker's staged extras as the add/update payload shape — only those with a
@@ -583,7 +602,7 @@ export class QuickViewDialogComponent {
   protected emitUpdate(): void {
     const lineId = this.editLineId();
     if (!lineId) return;
-    this.update.emit({ lineId, quantity: this.qty(), extras: this.pickedExtras(), installed: this.installOptIn() });
+    this.update.emit({ lineId, quantity: this.qty(), periods: this.isTimeItem() ? this.periods() : undefined, extras: this.pickedExtras(), installed: this.installOptIn() });
     this.close.emit();
   }
 
@@ -632,6 +651,13 @@ export class QuickViewDialogComponent {
       .finally(() => this.busy.set(false));
   }
 
+  /** Suffix on the "Volume pricing" heading — "per week" for a time item (the tier prices
+   *  are per-period), "" otherwise (Liam 2026-12-09). */
+  protected readonly tierPriceUnit = computed<string>(() => {
+    if (!this.isTimeItem()) return '';
+    const tu = (this.displayItem()?.timeUnit || this.variantChildren().find((v) => v.timeUnit)?.timeUnit || 'period').replace(/_/g, ' ');
+    return `per ${tu}`;
+  });
   /** Volume price tiers (guide pricing) — KEY data shown up top. */
   protected readonly tiers = computed(() => {
     const a = this.displayItem()?.attributes as Record<string, unknown> | null | undefined;
@@ -646,13 +672,24 @@ export class QuickViewDialogComponent {
   protected readonly installOptIn = signal(false);
   /** The CTA price = the item's resolved variant/base unit price × the footer qty. (Add-ons show
    *  their own total in the add-on cart; the footer CTA is the parent item only.) */
-  protected readonly ctaTotal = computed<number | null>(() => {
-    const it = this.displayItem();
-    const unit = this.chosenCombo()?.price ?? it?.basePrice ?? null;
-    return unit == null ? null : unit * this.qty();
+  /** The resolved per-unit GUIDE price: a chosen variant's absolute price wins; else the
+   *  VOLUME-TIER price for the current count (pV2-PRICING-SSOT tierUnitPrice); else the item
+   *  base. An armchair-type hire prices ONLY in tiers (base + variant both null), so without
+   *  the tier fallback its total reads £0. */
+  protected readonly unitPrice = computed<number>(() => {
+    const combo = this.chosenCombo()?.price ?? null;
+    if (combo != null && combo > 0) return combo;
+    const tier = tierUnitPrice(this.tiers(), this.qty());
+    if (tier != null) return tier;
+    return this.displayItem()?.basePrice ?? 0;
   });
-  /** The resolved parent unit price (chosen variant, else base). */
-  protected readonly parentUnit = computed<number>(() => this.chosenCombo()?.price ?? this.displayItem()?.basePrice ?? 0);
+  protected readonly ctaTotal = computed<number | null>(() => {
+    const unit = this.unitPrice();
+    // pV2-STORE-QTY-TIME-01 — rate × HOW MANY × HOW LONG (periods only for a time item).
+    return unit * this.qty() * (this.isTimeItem() ? this.periods() : 1);
+  });
+  /** The resolved parent unit price for the cart row — same guide resolution as the CTA. */
+  protected readonly parentUnit = computed<number>(() => this.unitPrice());
   /** The chosen variant's display label ("Double", "Ivory · Bedazzled") — the join of its
    *  dimension values. Empty when nothing is picked. Shared by the add payload + the cart row
    *  so the item cart shows the configured name (Liam 2026-11-30). */
@@ -850,6 +887,8 @@ export class QuickViewDialogComponent {
       // Seed the parent qty from the line only on the ENTRY item (the one being edited);
       // navigating to a related/collection item is a fresh add → qty 1 (pV2-ADDONS-02).
       this.qty.set(atEntry ? (this.initialQty() ?? 1) : 1);
+      // pV2-STORE-QTY-TIME-01 — seed HOW LONG from the edited time line (entry item only).
+      this.periods.set(atEntry ? (this.initialPeriods() ?? 1) : 1);
       this.chosenCombo.set(null);
       // Seed the install opt-in from the edited line (entry item only); a fresh add / a
       // navigated-to related item starts off (Liam 2026-11-30).
@@ -884,6 +923,27 @@ export class QuickViewDialogComponent {
   protected stepQty(d: number): void { this.qty.set(Math.max(1, this.qty() + d)); }
   protected setQty(v: string): void { const n = Math.floor(Number(v)); this.qty.set(Number.isFinite(n) && n >= 1 ? n : 1); }
 
+  /** pV2-STORE-QTY-TIME-01 — HOW LONG: the duration (periods) for a `time` item. A
+   *  second number alongside `qty` (HOW MANY): a time item is N items for a period of
+   *  time. Defaults to 1; only sent on add when the item is time-priced. */
+  protected readonly periods = signal(1);
+  protected stepPeriods(d: number): void { this.periods.set(Math.max(1, this.periods() + d)); }
+  protected setPeriods(v: string): void { const n = Math.floor(Number(v)); this.periods.set(Number.isFinite(n) && n >= 1 ? n : 1); }
+  /** The item's resolved unit — the parent's own unit, else a variant child's unit
+   *  (a time item like the Food Truck carries `time` only on its variant rows, so the
+   *  parent `unit` is null). Mirrors parentCartLine's resolution so the footer and the
+   *  cart row agree on whether it's time. */
+  protected readonly resolvedUnit = computed<string | null>(() =>
+    this.displayItem()?.unit ?? this.variantChildren().find((v) => v.unit)?.unit ?? null);
+  /** Whether the item on show is time-priced (needs the duration control). */
+  protected readonly isTimeItem = computed(() => this.resolvedUnit() === 'time');
+  /** The duration unit, pluralised off the current duration ("Weeks" / "Days"). */
+  protected readonly periodsLabel = computed(() => {
+    const tu = (this.displayItem()?.timeUnit || this.variantChildren().find((v) => v.timeUnit)?.timeUnit || 'period').replace(/_/g, ' ');
+    const cap = tu.charAt(0).toUpperCase() + tu.slice(1);
+    return this.periods() === 1 ? cap : `${cap}s`;
+  });
+
   /** Has picker DIMENSIONS (incl. free-pick with no combos) — needs a choice before
    *  add-to-quote (Liam: variants → "Select options", never a blind add). */
   protected readonly hasVariantDims = computed(() =>
@@ -893,6 +953,6 @@ export class QuickViewDialogComponent {
   protected readonly needsSelection = computed(() => this.hasVariantDims() && !this.chosenCombo());
 
   protected onVisible(visible: boolean): void {
-    if (!visible) { this.qty.set(1); this.close.emit(); }
+    if (!visible) { this.qty.set(1); this.periods.set(1); this.close.emit(); }
   }
 }

@@ -73,9 +73,16 @@ export interface AddedAddon {
                   <span class="bp-addon-pick__name font-semibold">{{ p.name }}</span>
                   <span class="bp-addon-pick__rate">{{ p.cost | currency: 'GBP' : 'symbol' : '1.0-0' }} {{ unitOf(p) }}</span>
                 </span>
-                <app-qty-input class="bp-addon-pick__qty" [value]="parentQty()" [label]="p.name" (qtyCommit)="parentQty.set($event)" />
-                <span class="bp-addon-pick__qtyunit">{{ qtyUnit(p) }}</span>
-                <span class="bp-addon-pick__price text-accent">{{ p.cost * parentQty() | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
+                @if (parentIsTime()) {
+                  <!-- pV2-STORE-QTY-TIME-01 — the cart row stepper is the DURATION (periods);
+                       the COUNT (Qty) lives in the dialog footer. -->
+                  <app-qty-input class="bp-addon-pick__qty" [value]="parentPeriods()" [label]="p.name + ' duration'" (qtyCommit)="parentPeriods.set($event)" />
+                  <span class="bp-addon-pick__qtyunit">{{ parentPeriodsLabel() }}</span>
+                } @else {
+                  <app-qty-input class="bp-addon-pick__qty" [value]="parentQty()" [label]="p.name" (qtyCommit)="parentQty.set($event)" />
+                  <span class="bp-addon-pick__qtyunit">{{ qtyUnit(p) }}</span>
+                }
+                <span class="bp-addon-pick__price text-accent">{{ parentCartSubtotal() | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
                 <span class="bp-addon-pick__rm-spacer"></span>
               </div>
             } @else {
@@ -233,6 +240,12 @@ export class AddonMultipickerComponent {
   /** The parent's qty — two-way so the host (quick-view) owns it for the add/update payload.
    *  Lives in the cart's parent row now (the footer qty stepper moved here). */
   readonly parentQty = model<number>(1);
+  /** pV2-STORE-QTY-TIME-01 — a `time` parent gets a second number: HOW LONG (duration/periods),
+   *  two-way like parentQty. parentIsTime toggles the extra stepper; the label is pluralised by
+   *  the host. The parent subtotal becomes cost × HOW MANY × HOW LONG. */
+  readonly parentIsTime = input<boolean>(false);
+  readonly parentPeriods = model<number>(1);
+  readonly parentPeriodsLabel = input<string>('');
   /** Optional-services install (Liam 2026-11-30): the parent item's install fee + basis, and
    *  whether the buyer opted in. When on, the cart shows a live install ROW. */
   readonly installCost = input<number | null>(null);
@@ -346,9 +359,16 @@ export class AddonMultipickerComponent {
   protected readonly showGroupHeaders = computed(() => (this.parentLine() ? 1 : 0) + this.groupedAdded().length > 1);
   /** The bundle Total — the parent (cost × its qty) plus every add-on (cost × qty). Reconciles
    *  to the single quote row (pV2-ADDONS-02). */
-  protected readonly total = computed(() => {
+  /** pV2-STORE-QTY-TIME-01 — the periods multiplier: HOW LONG for a time parent, else 1. */
+  protected readonly parentMult = computed(() =>
+    this.parentIsTime() ? Math.max(1, Math.floor(this.parentPeriods()) || 1) : 1);
+  /** The parent line's own subtotal — cost × HOW MANY × HOW LONG. */
+  protected readonly parentCartSubtotal = computed(() => {
     const p = this.parentLine();
-    const parentCost = p ? p.cost * this.parentQty() : 0;
+    return p ? p.cost * this.parentQty() * this.parentMult() : 0;
+  });
+  protected readonly total = computed(() => {
+    const parentCost = this.parentCartSubtotal();
     return parentCost + this.added().reduce((s, x) => s + (this.folded(x) ? 0 : x.cost * x.qty), 0) + this.installAmount();
   });
   /** A bundle's price is the PARENT's price if it has one, else the sum of its children (Liam

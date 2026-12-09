@@ -30,7 +30,7 @@
 
 const pool = require('../db/pool');
 const { withTransaction } = require('../db/with-transaction');
-const { lineTotal } = require('./line-pricing');
+const { lineTotal, effectiveUnitPrice } = require('./line-pricing');
 const { isDeclined } = require('./line-total.util');
 const projectLine = require('./project-line.service');
 const mev = require('./message-event.service');
@@ -801,6 +801,24 @@ async function ensureProvider(client, { agencyOrgId, projectId, providerOrgId })
  *  not-yet-briefed item in that category. No events (baseline = brief_sent) and
  *  no overlay rows yet (pending until a side quotes). First successful send
  *  flips the project Draft → Active. Atomic (Rule 1). org from JWT. */
+/** "£50", "£2,154", "£27.40" — whole unless fractional. */
+function gbp(n) {
+  const v = Number(n);
+  if (!isFinite(v)) return '£0';
+  return '£' + (Number.isInteger(v)
+    ? v.toLocaleString('en-GB')
+    : v.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+}
+
+/** Per-unit rate suffix for a quote-request line — "per week" / "per guest" / "each". */
+function rateSuffix(unit, timeUnit) {
+  if (unit === 'time') return timeUnit ? `per ${String(timeUnit).replace(/_/g, ' ')}` : 'per hire';
+  if (unit === 'per_guest') return 'per guest';
+  if (unit === 'platter') return 'per platter';
+  if (unit === 'size') return 'per unit';
+  return 'each';
+}
+
 async function sendOutreach({ agencyOrgId, userId, projectId, roster }) {
   const proj = await pool.query(
     `SELECT org_id, status FROM projects WHERE id = $1 AND deleted_at IS NULL`,
@@ -837,11 +855,12 @@ async function sendOutreach({ agencyOrgId, userId, projectId, roster }) {
       [projectId]
     );
     const pj = projRow.rows[0] || {};
+    // date, location, guests — folded into the per-item quote-request sentence (Liam 2026-12-09)
     const eventCtx = [
-      pj.event_date && `Event date: ${pj.event_date}`,
-      (pj.guest_count != null) && `${pj.guest_count} guests`,
-      pj.venue_name && `Venue: ${pj.venue_name}`,
-    ].filter(Boolean).join(' · ');
+      pj.event_date || null,
+      pj.venue_name || null,
+      (pj.guest_count != null) ? `${pj.guest_count} guests` : null,
+    ].filter(Boolean).join(', ');
     for (const entry of roster) {
       const categoryId = entry.categoryId; // a project_categories bucket id
       const supplierIds = [...new Set((entry.supplierIds || []).filter(Boolean))];
@@ -865,7 +884,9 @@ async function sendOutreach({ agencyOrgId, userId, projectId, roster }) {
           // whole category bucket went to every picked supplier, so messaging B
           // also briefed A's lines. A supplier-less line (NULL) never matches →
           // never swept into a send (one supplier per line for now).
-          `SELECT pi.id FROM project_items pi
+          `SELECT pi.id, pi.name, pi.variant, pi.base_price, pi.quantity, pi.periods, pi.unit,
+                  pi.installed, pi.install_cost, pi.install_unit, pi.flat_total, pi.attributes, i.time_unit
+             FROM project_items pi
              LEFT JOIN items i ON i.id = pi.item_id
             WHERE pi.project_id = $1 AND pi.project_category_id = $2
               AND pi.parent_id IS NULL AND pi.deleted_at IS NULL
@@ -880,12 +901,43 @@ async function sendOutreach({ agencyOrgId, userId, projectId, roster }) {
         if (!items.rows.length) continue;
 
         await ensureProvider(client, { agencyOrgId, projectId, providerOrgId: supplierId });
+        // Name the actual item(s) + chosen variant/option, then the event's date, location
+        // and guest count, so the supplier knows exactly what they're quoting for (Liam 2026-12-09).
+        const itemList = items.rows.map((r) => {
+          const vlabel = r.variant && typeof r.variant === 'object' && r.variant.label
+            ? ` (${r.variant.label})` : '';
+          const attrs = r.attributes && typeof r.attributes === 'object' ? r.attributes : {};
+          const priceInput = {
+            basePrice: r.base_price,
+            priceTiers: attrs.price_tiers,                 // volume pricing (0–9 £95, 10+ £85 …)
+            variantUpcharge: (r.variant && typeof r.variant === 'object') ? r.variant.upcharge : null,
+            quantity: r.quantity,
+            periods: r.periods,                            // pV2-STORE-QTY-TIME-01 — HOW LONG (duration)
+            installed: r.installed,
+            installCost: r.install_cost,
+            installUnit: r.install_unit,
+            honourFlat: true,
+            flatTotal: r.flat_total,
+          };
+          const qty = r.quantity == null ? 1 : Number(r.quantity);
+          const rate = effectiveUnitPrice(priceInput);     // tier price at THIS qty when volume-tiered
+          const total = lineTotal(priceInput);
+          const suffix = rateSuffix(r.unit, r.time_unit);
+          // pV2-STORE-QTY-TIME-01 — a time line names HOW MANY and HOW LONG ("qty 2, 3 weeks")
+          // so the supplier knows the count and the hire duration they're quoting.
+          const per = r.periods == null ? 1 : Number(r.periods);
+          const tw = (r.time_unit ? String(r.time_unit).replace(/_/g, ' ') : 'period');
+          const dur = r.unit === 'time' ? `, ${per} ${per === 1 ? tw : `${tw}s`}` : '';
+          const price = `${gbp(rate)}${suffix ? ` ${suffix}` : ''}, qty ${qty}${dur} (ballpark ${gbp(total)})`;
+          return `${r.name}${vlabel} — ${price}`;
+        }).join('; ');
+        const body = `We'd like a quote for ${itemList}.${eventCtx ? ` Event: ${eventCtx}.` : ''}`;
         const msg = await client.query(
           `INSERT INTO messages
              (from_org_id, to_org_id, user_id, project_id, subject, body, status, next_action_by)
            VALUES ($1, $2, $3, $4, $5, $6, 'sent', $2) RETURNING id`,
           [agencyOrgId, supplierId, userId || null, projectId,
-           `Quote request: ${catName}`, `We'd like your quote for ${catName}.` + (eventCtx ? `\n${eventCtx}` : '')]
+           `Quote request: ${catName}`, body]
         );
         const messageId = msg.rows[0].id;
         for (const it of items.rows) {
@@ -975,7 +1027,7 @@ async function addItemToActiveProject({ agencyOrgId, userId, projectId, itemId, 
       `INSERT INTO messages (from_org_id, to_org_id, user_id, project_id, subject, body, status, next_action_by)
        VALUES ($1, $2, $3, $4, $5, $6, 'sent', $2) RETURNING id`,
       [agencyOrgId, supplierOrgId, userId || null, projectId, 'Quote request',
-       (message && String(message).trim()) || `We'd like your quote for ${line.name}.`]
+       (message && String(message).trim()) || `We'd like a quote for ${line.name}.`]
     );
     await db.query(
       `INSERT INTO message_relations (message_id, project_item_id) VALUES ($1, $2)`,

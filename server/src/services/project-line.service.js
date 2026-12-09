@@ -77,6 +77,15 @@ function defaultQuantity(unit, serves, project) {
   if (unit === 'day') return toPositiveInt(project.duration_days);
   return 1;
 }
+/** pV2-STORE-QTY-TIME-01 — the default HOW LONG (duration) for a line. A `time`
+ *  item seeds its duration from the project's duration_days; every other unit has
+ *  no duration (null maps to 1 in the SSOT formula). NB only `time` (the new model)
+ *  gets this — a legacy `day` line keeps its duration in quantity, so periods stays
+ *  null there to avoid double-counting (rate x duration x duration). */
+function defaultPeriods(unit, project) {
+  if (unit === 'time') return toPositiveInt(project.duration_days);
+  return null;
+}
 
 // ── the resolved overlay (COALESCE(self-quote, frozen requirement)) ──────────
 // The self-quote is the agent-own row (project_provider_id IS NULL). At S2 no
@@ -115,6 +124,7 @@ const RESOLVED_COLS = `
   COALESCE(q.image_url, pi0.image_url)                    AS image_url,
   COALESCE(q.unit, pi0.unit)                              AS unit,
   COALESCE(q.quantity, pi0.quantity)                      AS quantity,
+  pi0.periods                                             AS periods,
   COALESCE(q.currency, pi0.currency)                      AS currency,
   COALESCE(q.install_description, pi0.install_description) AS install_description,
   COALESCE(q.install_cost, pi0.install_cost)              AS install_cost,
@@ -288,6 +298,8 @@ function toQuoteLine(row) {
     serves: row.i_serves != null ? Number(row.i_serves) : null,
     imageUrl: row.image_url,
     quantity: Number(row.quantity ?? 1),
+    // pV2-STORE-QTY-TIME-01 — HOW LONG (duration) for a `time` line; null ⇒ 1.
+    periods: row.periods == null ? null : Number(row.periods),
     categoryId: row.project_category_id ?? null,
     categoryName: row.category_name ?? null,
     categoryIconName: row.category_icon_name || null,
@@ -555,7 +567,7 @@ async function listBallparkTotals(orgId) {
  *  one is revived. `kind` tags the line ('addon' for an extra, null for a normal add).
  *  Returns the row id, or null if the item isn't RLS-visible. Assumes an OPEN
  *  transaction (`client`) and an already-validated project (`proj` = its row). */
-async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, quantity, kind, parentId = null, priceOverride = null }) {
+async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, quantity, periods = null, kind, parentId = null, priceOverride = null }) {
   const variantJson = normaliseVariant(variant);
 
   // Existing clone for this (project, item)? Lock it. Live → reuse (idempotent
@@ -584,6 +596,10 @@ async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, 
   const basePrice = priceOverride != null ? priceOverride : s.base_price;
   const qty = quantity != null && quantity >= 1 ? Math.floor(quantity)
     : defaultQuantity(s.unit, s.serves, proj);
+  // pV2-STORE-QTY-TIME-01 — HOW LONG. Explicit duration from the dialog wins; else a
+  // `time` line seeds from the project duration (null for every non-time unit).
+  const per = periods != null && periods >= 1 ? Math.floor(periods)
+    : defaultPeriods(s.unit, proj);
   const pcid = await resolveProjectCategory(client, projectId, s.category_id);
   const image = heroFromImages(s.images);
   const attrs = JSON.stringify(s.attributes || {});
@@ -597,10 +613,10 @@ async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, 
          project_category_id = $2, name = $3, description = $4, attributes = $5::jsonb,
          unit = $6, currency = $7, base_price = $8,
          install_description = $9, install_cost = $10, install_unit = $11,
-         image_url = $12, variant = $13::jsonb, quantity = $14, updated_at = NOW()
+         image_url = $12, variant = $13::jsonb, quantity = $14, periods = $17, updated_at = NOW()
         WHERE id = $1 RETURNING id`,
       [dead.id, pcid, s.name, s.description, attrs, s.unit, s.currency, basePrice,
-       s.install_description, s.install_cost, s.install_unit, image, variantJson || '{}', qty, kind, parentId]
+       s.install_description, s.install_cost, s.install_unit, image, variantJson || '{}', qty, kind, parentId, per]
     );
     rowId = up.rows[0].id;
   } else {
@@ -608,12 +624,12 @@ async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, 
       `INSERT INTO project_items
          (org_id, project_id, project_category_id, item_id, name, description, attributes,
           quantity, unit, currency, base_price, variant,
-          install_description, install_cost, install_unit, image_url, status, kind, parent_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,'active',$17,$18)
+          install_description, install_cost, install_unit, image_url, status, kind, parent_id, periods)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,'active',$17,$18,$19)
        RETURNING id`,
       [orgId, projectId, pcid, itemId, s.name, s.description, attrs,
        qty, s.unit, s.currency, basePrice, variantJson || '{}',
-       s.install_description, s.install_cost, s.install_unit, image, kind, parentId]
+       s.install_description, s.install_cost, s.install_unit, image, kind, parentId, per]
     );
     rowId = ins.rows[0].id;
   }
@@ -634,7 +650,7 @@ async function cloneItemLine(client, { orgId, projectId, proj, itemId, variant, 
  *  project isn't the org's / the item isn't visible. Atomic (Rule 1).
  *  `extras` (pV2-ADDONS-02) = chosen add-ons, each cloned as its own `kind='addon'`
  *  line in the same transaction. */
-async function addItem(orgId, projectId, itemId, variant = null, quantity = null, extras = null, installed = null) {
+async function addItem(orgId, projectId, itemId, variant = null, quantity = null, extras = null, installed = null, periods = null) {
   return withTransaction(async (client) => {
     const proj = await client.query(
       `SELECT guest_count, duration_days FROM projects
@@ -666,7 +682,7 @@ async function addItem(orgId, projectId, itemId, variant = null, quantity = null
     }
     // Clone the parent into its line (variant resolved above).
     const parentRowId = await cloneItemLine(client, {
-      orgId, projectId, proj: proj.rows[0], itemId, variant, quantity, kind: null,
+      orgId, projectId, proj: proj.rows[0], itemId, variant, quantity, periods, kind: null,
     });
     if (parentRowId === null) return null;
 
@@ -710,7 +726,7 @@ async function addItem(orgId, projectId, itemId, variant = null, quantity = null
  *  quantities on the kept, all in one transaction. Keyed on the add-on's catalogue
  *  item_id. Returns the refreshed parent line, or null if the project / parent line isn't
  *  the org's. The parent must be a top-level line (its own add-ons can't nest further). */
-async function setLineExtras(orgId, projectId, lineId, extras, quantity = null, installed = null) {
+async function setLineExtras(orgId, projectId, lineId, extras, quantity = null, installed = null, periods = null) {
   return withTransaction(async (client) => {
     const proj = await client.query(
       `SELECT guest_count, duration_days FROM projects
@@ -732,6 +748,14 @@ async function setLineExtras(orgId, projectId, lineId, extras, quantity = null, 
       await client.query(
         `UPDATE project_items SET quantity = $2, updated_at = NOW() WHERE id = $1`,
         [lineId, Math.floor(quantity)]
+      );
+    }
+    // pV2-STORE-QTY-TIME-01 — set the parent's HOW LONG (duration) when supplied (the
+    // cart parent-row "How long" stepper on a `time` line).
+    if (periods != null && periods >= 1) {
+      await client.query(
+        `UPDATE project_items SET periods = $2, updated_at = NOW() WHERE id = $1`,
+        [lineId, Math.floor(periods)]
       );
     }
 
@@ -883,6 +907,12 @@ async function updateItem(orgId, projectId, lineId, patch) {
   if (patch.quantity !== undefined) {
     vals.push(Math.max(1, Math.round(Number(patch.quantity) || 1)));
     sets.push(`quantity = $${vals.length}`);
+  }
+  if (patch.periods !== undefined) {
+    // pV2-STORE-QTY-TIME-01 — HOW LONG (duration). The estimate TIME stepper writes
+    // this (independently of quantity/HOW MANY) on a `time` line.
+    vals.push(Math.max(1, Math.round(Number(patch.periods) || 1)));
+    sets.push(`periods = $${vals.length}`);
   }
   if (patch.installed !== undefined) {
     // project_items.installed is NOT NULL (default false); the client's "reset

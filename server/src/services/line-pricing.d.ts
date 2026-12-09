@@ -23,7 +23,12 @@ export interface LinePricingInput {
    *  Stacks on the guide (tier/base) per unit; ignored when priceCurrent/priceRef
    *  win. 0/absent when the line has no variant. */
   variantUpcharge?: number | string | null;
+  /** HOW MANY — the count (and what the volume tier keys off). */
   quantity?: number | null;
+  /** pV2-STORE-QTY-TIME-01 — HOW LONG: the duration (number of time-units) for a
+   *  `time` line. null/absent ⇒ 1, so it's a no-op for every non-time unit. The
+   *  rental = rate × quantity × periods. */
+  periods?: number | null;
   /** null/true = installed; false = install opted out. */
   installed?: boolean | null;
   installCost?: number | string | null;

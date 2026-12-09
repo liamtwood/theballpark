@@ -76,6 +76,8 @@ function pricingInput(l: QuoteLine): LinePricingInput {
     // on the guide (tier/base); suppressed when negotiated, matching the module.
     variantUpcharge: l.variant?.upcharge ?? 0,
     quantity: l.quantity ?? 1,
+    // pV2-STORE-QTY-TIME-01 — HOW LONG (duration); null ⇒ 1 (no-op for non-time units).
+    periods: l.periods ?? null,
     installed: l.installed,
     installCost: l.installCost,
     installUnit: l.installUnit,

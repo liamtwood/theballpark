@@ -100,7 +100,11 @@ export interface QuoteLine {
   /** Unit-driven size — the platter "serves N" pack size (null for other units). */
   serves: number | null;
   imageUrl: string | null;
+  /** HOW MANY — the count (drives the volume tier). */
   quantity: number;
+  /** pV2-STORE-QTY-TIME-01 — HOW LONG: the duration (number of time-units) for a
+   *  `time` line; null ⇒ 1. Only meaningful when unit === 'time'. */
+  periods?: number | null;
   /** Category (joined via the live item) — the Estimate tab groups by it;
    *  the cat card shows the cover image, else the Lucide icon. */
   categoryId: string | null;

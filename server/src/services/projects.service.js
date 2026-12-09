@@ -504,6 +504,8 @@ function toQuoteLine(row) {
     unit: row.unit,
     imageUrl: row.image_url,
     quantity: Number(row.quantity ?? 1),
+    // pV2-STORE-QTY-TIME-01 — HOW LONG (duration) for a `time` line; null ⇒ 1.
+    periods: row.periods == null ? null : Number(row.periods),
     // Category (joined via the live item) — the Estimate tab groups by it,
     // and the category card uses its cover image else its Lucide icon.
     categoryId: row.category_id ?? null,
@@ -567,6 +569,10 @@ const QUOTE_LINE_JOIN = `
          (pi.price_current IS NOT NULL) AS negotiated,
          pi.flat_total,
          pi.unit, pi.image_url, pi.quantity,
+         -- pV2-STORE-QTY-TIME-01 -- HOW LONG (duration) for a time line; NULL maps to 1.
+         -- quantity above is HOW MANY (the count); the SSOT multiplies
+         -- rate x quantity x COALESCE(periods, 1) (line-total.util.js reads pi.periods).
+         pi.periods,
          pi.option_of_line_id, pi.details, pi.quote_description,
          pi.installed, pi.logical_line_id, pi.created_at, pi.is_custom,
          pi.category_id, c.name AS category_name,
@@ -757,8 +763,18 @@ async function defaultQuantity(client, unit, serves, project) {
   );
   const field = m.rows[0]?.auto_fill_field;
   if (field === 'guest_count') return toPositiveInt(project.guest_count);
-  if (field === 'duration_days') return toPositiveInt(project.duration_days);
+  // pV2-STORE-QTY-TIME-01 — a `time` unit's duration now lives in `periods`, not
+  // `quantity`. The COUNT (how many items) defaults to 1; the project's
+  // duration_days seeds `periods` instead (see defaultPeriods).
+  if (field === 'duration_days') return 1;
   return 1;
+}
+/** pV2-STORE-QTY-TIME-01 — the default HOW LONG for a line: a `time` unit seeds its
+ *  duration from the project's duration_days (else 1); every other unit has no
+ *  duration (null ⇒ 1 in the formula). */
+async function defaultPeriods(client, unit, project) {
+  if (unit !== 'time') return null;
+  return toPositiveInt(project.duration_days);
 }
 function toPositiveInt(v) {
   const n = Math.round(Number(v));
@@ -769,7 +785,7 @@ function toPositiveInt(v) {
  *  same item is reused, not duplicated). Snapshots name/price/unit/image
  *  from the catalogue item, and seeds a smart default quantity from the
  *  unit↔project-field mapping. Returns the line, or null if not the org's. */
-async function addItem(orgId, projectId, itemId, variant = null, quantity = null) {
+async function addItem(orgId, projectId, itemId, variant = null, quantity = null, periods = null) {
   // pV2-STORE-VARIANTS-UPCHARGE-01 — normalise the chosen variant to store (or null).
   const variantJson = variant && (variant.label || variant.upcharge || variant.values)
     ? JSON.stringify({ values: variant.values ?? {}, upcharge: Number(variant.upcharge) || 0, label: variant.label ?? null })
@@ -805,25 +821,30 @@ async function addItem(orgId, projectId, itemId, variant = null, quantity = null
     const qty = quantity != null && quantity >= 1
       ? Math.floor(quantity)
       : await defaultQuantity(client, s.unit, s.serves, owns.rows[0]);
+    // pV2-STORE-QTY-TIME-01 — HOW LONG. Explicit duration from the dialog wins;
+    // else a `time` line seeds from the project duration (null for non-time units).
+    const per = periods != null && periods >= 1
+      ? Math.floor(periods)
+      : await defaultPeriods(client, s.unit, owns.rows[0]);
 
     let rowId;
     if (existing.rows.length) {
-      // Revive the soft-deleted row: re-snapshot + reset qty/selection.
+      // Revive the soft-deleted row: re-snapshot + reset qty/periods/selection.
       const up = await client.query(
         `UPDATE project_items
             SET deleted_at = NULL, deleted_by = NULL, name = $2, base_price = $3, unit = $4,
                 image_url = $5, quantity = $6, selection_type = 'selected', category_id = $7,
-                variant = $8::jsonb
+                variant = $8::jsonb, periods = $9
           WHERE id = $1 RETURNING id`,
-        [existing.rows[0].id, s.name, s.base_price, s.unit, s.image_url, qty, s.category_id, variantJson]
+        [existing.rows[0].id, s.name, s.base_price, s.unit, s.image_url, qty, s.category_id, variantJson, per]
       );
       rowId = up.rows[0].id;
     } else {
       const ins = await client.query(
-        `INSERT INTO project_items (project_id, item_id, name, base_price, unit, image_url, quantity, selection_type, category_id, variant)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'selected', $8, $9::jsonb)
+        `INSERT INTO project_items (project_id, item_id, name, base_price, unit, image_url, quantity, selection_type, category_id, variant, periods)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'selected', $8, $9::jsonb, $10)
          RETURNING id`,
-        [projectId, itemId, s.name, s.base_price, s.unit, s.image_url, qty, s.category_id, variantJson]
+        [projectId, itemId, s.name, s.base_price, s.unit, s.image_url, qty, s.category_id, variantJson, per]
       );
       rowId = ins.rows[0].id;
     }

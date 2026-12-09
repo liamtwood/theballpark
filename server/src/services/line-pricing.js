@@ -75,14 +75,21 @@ function lineTotal(input) {
   const qty = input.quantity == null ? 1 : Number(input.quantity);
   if (input.honourFlat && input.flatTotal != null) return Number(input.flatTotal); // step 1
   const unit = effectiveUnitPrice(input);
-  const base = unit * qty;
+  // pV2-STORE-QTY-TIME-01 — HOW MANY × HOW LONG. `quantity` is the COUNT (and what
+  // the volume tier keys off); `periods` is the DURATION for a `time` line (null ⇒ 1,
+  // never set for non-time units, so this is a no-op everywhere else). The rental is
+  // unit × count × periods; install is a one-time SETUP charged on ONE period's base
+  // (unit × qty) — it does NOT scale with duration (you install once, not per week).
+  const periods = input.periods == null ? 1 : Number(input.periods);
+  const base = unit * qty; // one period's rental — also the tier/install basis
+  const rental = base * periods; // × duration
   const installed = input.installed !== false; // null/true = on
   const ic = num(input.installCost);
-  if (!installed || ic == null) return base; // not installed / no install cost
+  if (!installed || ic == null) return rental; // not installed / no install cost
   switch (input.installUnit) {
-    case 'per_order': return base + ic; // flat, once
-    case 'percentage': return base + base * (ic / 100); // % of the (unit × qty) base
-    default: return base + ic * qty; // per_item / null
+    case 'per_order': return rental + ic; // flat, once
+    case 'percentage': return rental + base * (ic / 100); // % of ONE period's (unit × qty) base
+    default: return rental + ic * qty; // per_item / null — once per item, not per period
   }
 }
 

@@ -16,6 +16,7 @@ export interface AgentRailContext {
   baseCost: number | null;   // per-unit price_ref
   unit: string | null;
   quantity: number | null;
+  periods: number | null;        // pV2-STORE-QTY-TIME-01 — HOW LONG (time lines only; null ⇒ 1)
   currentTotal: number | null;   // the line's current (revised) LINE total (incl install)
   currentUnitCost: number | null; // the current per-unit rate (price_current ?? price_ref)
   installCost: number | null;    // install amount (per the unit basis), else null
@@ -338,6 +339,7 @@ export class AgentRailComponent {
     const total = lineTotal({
       priceCurrent: Number(this.sugCost()) || 0,
       quantity: Math.max(1, Number(this.sugQty()) || 1),
+      periods: c.periods ?? null,
       installed: this.sugInstall(),
       installCost: c.installCost,
       installUnit: c.installUnit,
