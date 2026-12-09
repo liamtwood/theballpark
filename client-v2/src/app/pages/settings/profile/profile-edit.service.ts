@@ -12,6 +12,7 @@ import { MediaService } from '../../../core/media/media.service';
 import { EditFieldOption } from '../../../shared/edit-field/edit-field.component';
 import { CompletenessConfig } from '../../../shared/completeness/completeness.types';
 import { SaveState } from '../../../shared/save-state-pill/save-state-pill.component';
+import { SocialLinks, cleanSocialLinks } from '../../../shared/social-links';
 
 /** The editable form state (strings throughout — edit-field's surface). */
 export interface ProfileForm {
@@ -32,6 +33,8 @@ export interface ProfileForm {
   margin: string;
   contingency: string;
   currency: string;
+  /** pV2-SOCIAL-LINKS-01 — social URLs keyed by platform (blank = unset). */
+  social: SocialLinks;
 }
 
 /** pV2-STORE-01 — the Profile org-editing state machine, extracted from
@@ -126,13 +129,15 @@ export class ProfileEditService {
    *  edit-mode toggle, no toast — the pill is the confirmation (the standard).
    *  Per-section payloads (audit 02-F-2): each PUT carries only its own fields,
    *  so saving one never writes possibly-stale values from another. */
-  async saveSection(section: 'about' | 'org' | 'fin'): Promise<void> {
+  async saveSection(section: 'about' | 'org' | 'fin' | 'social'): Promise<void> {
     if (!this.canEdit()) return;
     this.saveState.set('saving');
     const f = this.form();
     const patch =
       section === 'about'
         ? { description: f.description.trim() }
+        : section === 'social'
+        ? { socialLinks: cleanSocialLinks(f.social) }
         : section === 'org'
         ? {
             name: f.name,
@@ -311,5 +316,6 @@ export function toForm(org: OrgProfile | null): ProfileForm {
     margin: String(org?.defaultMarginPct ?? 20),
     contingency: String(org?.defaultContingencyPct ?? 5),
     currency: org?.defaultCurrency ?? 'GBP',
+    social: { ...(org?.socialLinks ?? {}) },
   };
 }

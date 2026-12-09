@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, resource }
 import { LucideAngularModule } from 'lucide-angular';
 import { CatalogueService } from '../../core/marketplace/catalogue.service';
 import { sizedImage } from '../../shared/catalogue/catalogue.types';
+import { socialItems } from '../../shared/social-links';
 import { ImageCarouselComponent } from '../../shared/catalogue/image-carousel.component';
 import { MarkdownPipe } from '../../shared/markdown.pipe';
 
@@ -61,6 +62,15 @@ import { MarkdownPipe } from '../../shared/markdown.pipe';
                   <lucide-icon name="external-link" [size]="14" />
                 </a>
               }
+              @if (socials().length) {
+                <div class="bp-sp-socials" [class.mt-2]="websiteHref()">
+                  @for (soc of socials(); track soc.key) {
+                    <a class="bp-sp-social" [href]="soc.href" target="_blank" rel="noopener noreferrer" [attr.aria-label]="soc.label" [title]="soc.label">
+                      <lucide-icon [name]="soc.icon" [size]="16" />
+                    </a>
+                  }
+                </div>
+              }
               @if (s.description) {
                 <div class="bp-md bp-body text-secondary" [class.mt-3]="websiteHref()" [innerHTML]="s.description | md"></div>
               }
@@ -117,6 +127,16 @@ import { MarkdownPipe } from '../../shared/markdown.pipe';
               <span>{{ websiteLabel() }}</span>
               <lucide-icon name="external-link" [size]="14" />
             </a>
+          }
+
+          @if (socials().length) {
+            <div class="bp-sp-socials">
+              @for (soc of socials(); track soc.key) {
+                <a class="bp-sp-social" [href]="soc.href" target="_blank" rel="noopener noreferrer" [attr.aria-label]="soc.label" [title]="soc.label">
+                  <lucide-icon [name]="soc.icon" [size]="16" />
+                </a>
+              }
+            </div>
           }
 
           @if (s.description) {
@@ -211,6 +231,22 @@ import { MarkdownPipe } from '../../shared/markdown.pipe';
       box-shadow: var(--shadow-md);
     }
     .bp-sp-web:hover { border-color: var(--theme-accent); }
+    /* pV2-SOCIAL-LINKS-01 — icon row beside the website pill. */
+    .bp-sp-socials { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+    .bp-sp-social {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border: 1px solid var(--color-border-hairline);
+      border-radius: var(--radius-pill);
+      background: var(--color-surface);
+      color: var(--color-text-secondary);
+      text-decoration: none;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+    .bp-sp-social:hover { color: var(--theme-accent); border-color: var(--theme-accent); }
     .bp-sp-state {
       display: flex;
       align-items: center;
@@ -354,4 +390,8 @@ export class SupplierProfilePaneComponent {
       return href.replace(/^https?:\/\//i, '').replace(/\/$/, '');
     }
   });
+
+  /** pV2-SOCIAL-LINKS-01 — the supplier's non-empty social links, in platform
+   *  order, shown as an icon row beside the website pill. */
+  protected readonly socials = computed(() => socialItems(this.detail.value()?.socialLinks));
 }

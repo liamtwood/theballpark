@@ -2,6 +2,33 @@
   "dev": [],
   "preview": [
     {
+      "version": "v0.13.0",
+      "name": "What producers are adding + social links",
+      "build": "v2.1312",
+      "date": "2026-12-09",
+      "datetime": "2026-12-09",
+      "env": "preview",
+      "notes": [
+        {
+          "area": "Suppliers",
+          "items": [
+            {
+              "ref": "pV2-STORE-CART-DEMAND-01",
+              "type": "feature",
+              "feature": "What producers are adding",
+              "text": "Your profile now shows which of your items are being added to agencies' ballparks this month — ranked by number of adds, with a toggle to rank by value instead. A quick read on what's in demand."
+            },
+            {
+              "ref": "pV2-SOCIAL-LINKS-01",
+              "type": "feature",
+              "feature": "Social links",
+              "text": "Every org can now add LinkedIn, Facebook, Instagram, X and YouTube links on the Profile page. They appear as icons on your marketplace supplier profile, next to your website."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "v0.12.2",
       "name": "Package \"Level\" style + bundle price hint",
       "build": "v2.1311",

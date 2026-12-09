@@ -180,7 +180,7 @@ router.get('/suppliers/:id', async (req, res, next) => {
     // platform inbox) and is nulled below. city/country ARE public locality (via the
     // address_locality definer — supplier only).
     const r = await pool.query(
-      `SELECT id, handle, name, description, website, logo_url, cover_image_url, images, city, country
+      `SELECT id, handle, name, description, website, social_links, logo_url, cover_image_url, images, city, country
          FROM supplier_directory
         WHERE (id::text = $1 OR handle = $1)`,
       [key]
@@ -197,7 +197,7 @@ router.get('/suppliers/:id', async (req, res, next) => {
     // reach this.)
     if (!r.rows.length) {
       const a = await pool.query(
-        `SELECT o.id, o.handle, o.name, o.description, o.website, o.logo_url, o.cover_image_url, o.images,
+        `SELECT o.id, o.handle, o.name, o.description, o.website, o.social_links, o.logo_url, o.cover_image_url, o.images,
                 loc.city, loc.country
            FROM orgs o
            LEFT JOIN LATERAL address_locality(o.primary_address_id) loc(city, country) ON true
@@ -272,6 +272,9 @@ router.get('/suppliers/:id', async (req, res, next) => {
       // website IS public (0021) — the supplier's own stated URL, shown as a link
       // pill on the Quick View supplier-profile pane (opens in a new tab).
       website: row.website ?? null,
+      // pV2-SOCIAL-LINKS-01 — public social presence (jsonb map), shown as an icon
+      // row beside the website pill on the supplier-profile pane.
+      socialLinks: (row.social_links && typeof row.social_links === 'object') ? row.social_links : {},
       description: row.description,
       logoUrl: row.logo_url,
       coverUrl: row.cover_image_url,

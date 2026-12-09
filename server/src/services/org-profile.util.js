@@ -6,7 +6,7 @@
 // primary address (orgs.primary_address_id). The profile editor edits that one
 // address — line1 (aliased AS address) + line2 + city + region + postcode + country
 // + its codelist type. latitude/longitude stay out of the profile UI for now.
-const ORG_PROFILE_SELECT = `SELECT o.id, o.name, o.description, o.website, o.email, o.phone, o.ref_prefix, o.ref_counter,
+const ORG_PROFILE_SELECT = `SELECT o.id, o.name, o.description, o.website, o.social_links, o.email, o.phone, o.ref_prefix, o.ref_counter,
        o.default_vat_pct, o.default_margin_pct, o.default_contingency_pct, o.default_currency,
        o.logo_url, o.cover_image_url, o.image_display, o.images, o.terms_pdf_url, o.company_number,
        a.line1 AS address, a.line2 AS line2, a.city AS city, a.region AS region,
@@ -21,6 +21,8 @@ function toProfile(row) {
     name: row.name,
     description: row.description ?? null,
     website: row.website ?? null,
+    // pV2-SOCIAL-LINKS-01 — jsonb map keyed by platform (linkedin/facebook/…).
+    socialLinks: (row.social_links && typeof row.social_links === 'object') ? row.social_links : {},
     address: row.address ?? null,   // v2dev: addresses satellite (line1)
     line2: row.line2 ?? null,
     city: row.city ?? null,
@@ -82,6 +84,17 @@ function buildOrgUpdate(p) {
   if (p.images !== undefined) {
     vals.push(JSON.stringify(p.images));
     sets.push(`images = $${vals.length}::jsonb`);
+  }
+  // pV2-SOCIAL-LINKS-01 — the social map replaces wholesale (the editor sends the
+  // full set); empty/blank entries are dropped so the stored map stays tidy.
+  if (p.socialLinks !== undefined) {
+    const clean = {};
+    for (const [k, v] of Object.entries(p.socialLinks || {})) {
+      const t = typeof v === 'string' ? v.trim() : '';
+      if (t) clean[k] = t;
+    }
+    vals.push(JSON.stringify(clean));
+    sets.push(`social_links = $${vals.length}::jsonb`);
   }
   return { sets, vals };
 }

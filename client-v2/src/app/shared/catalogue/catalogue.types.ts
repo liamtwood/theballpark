@@ -1,6 +1,7 @@
 /** pV2-MARKET-00/06a — catalogue domain types (the engine's shared
  *  contract). Mirrors the server's marketplace.js projections. */
 import { GalleryImage } from '../../core/media/media.types';
+import { SocialLinks } from '../social-links';
 
 /** One top-level catalogue category as the rail + curation table see it. */
 export interface CategoryInfo {
@@ -195,6 +196,8 @@ export interface SupplierDetail {
   phone: string | null;
   email: string | null;
   website: string | null;
+  /** pV2-SOCIAL-LINKS-01 — public social presence (jsonb map keyed by platform). */
+  socialLinks?: SocialLinks;
   description: string | null;
   logoUrl: string | null;
   coverUrl: string | null;

@@ -680,4 +680,32 @@ async function applyEdit(existing, data, { defaultStatus }) {
   return result;
 }
 
-module.exports = { getAll, getById, getTagsByCategory, countsByCategory, create, update, softDelete, duplicate, listComponents, saveComponents, listChildren, saveChildren, listVariants, saveVariants, listAddons, saveAddons, listBundleParts, saveBundleParts, listSpaces, saveSpaces, listOptions, statusCountsForOrg, createForOrg, applyEdit };
+// pV2-SUPPLIER-CART-DEMAND-01 — "Most Added This Month" (profile card).
+// How many project carts each of the caller's OWN items has been added to this
+// calendar month. Reads the owner-run supplier_item_cart_demand view (0069),
+// which is SELF-SCOPED to the caller's org via app.current_org_id, then joins the
+// caller's live items for name + hero image. Both metrics are returned so the
+// client can flip "most added" (count) / "most valuable" (value) without a refetch.
+async function cartDemand(orgId, limit = 5) {
+  const result = await pool.query(
+    `SELECT i.id AS item_id, i.name, i.bpin, i.images,
+            d.in_carts, d.cart_value
+       FROM supplier_item_cart_demand d
+       JOIN items i ON i.id = d.item_id
+      WHERE i.org_id = $1
+        AND i.deleted_at IS NULL
+      ORDER BY d.in_carts DESC, d.cart_value DESC, i.name ASC
+      LIMIT $2`,
+    [orgId, limit],
+  );
+  return result.rows.map((r) => ({
+    itemId: r.item_id,
+    name: r.name,
+    bpin: r.bpin,
+    imageUrl: heroFromImages(r.images),
+    inCarts: Number(r.in_carts),
+    cartValue: Number(r.cart_value),
+  }));
+}
+
+module.exports = { getAll, getById, getTagsByCategory, countsByCategory, create, update, softDelete, duplicate, listComponents, saveComponents, listChildren, saveChildren, listVariants, saveVariants, listAddons, saveAddons, listBundleParts, saveBundleParts, listSpaces, saveSpaces, listOptions, statusCountsForOrg, createForOrg, applyEdit, cartDemand };

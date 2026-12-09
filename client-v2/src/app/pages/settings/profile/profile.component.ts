@@ -20,6 +20,8 @@ import { MdHelpComponent } from '../../../shared/md-help.component';
 import { ProfileEditService } from './profile-edit.service';
 import { ProfileTeamSectionComponent } from './profile-team-section.component';
 import { ProfileShopfrontComponent } from './profile-shopfront.component';
+import { MostAddedCardComponent } from './most-added-card.component';
+import { ProfileSocialSectionComponent } from './profile-social-section.component';
 
 /** pV2 Profile — /settings/profile: always-editable rounded ed-* fields that
  *  save on blur with the shared app-save-state-pill (the workspace standard;
@@ -44,6 +46,8 @@ import { ProfileShopfrontComponent } from './profile-shopfront.component';
     TabBandComponent,
     ProfileTeamSectionComponent,
     ProfileShopfrontComponent,
+    MostAddedCardComponent,
+    ProfileSocialSectionComponent,
     SelectComponent,
     MdHelpComponent,
   ],
@@ -333,14 +337,10 @@ import { ProfileShopfrontComponent } from './profile-shopfront.component';
               </div>
               }
 
-              <div class="ed-card p-6">
-                <h2 class="bp-card-title">Social Links</h2>
-                <p class="bp-caption mt-2">Coming soon.</p>
-              </div>
-              <div class="ed-card p-6">
-                <h2 class="bp-card-title">Most Viewed Products This Month</h2>
-                <p class="bp-caption mt-2">Coming soon.</p>
-              </div>
+              <app-profile-social-section />
+              @if (isSupplier()) {
+                <app-most-added-card />
+              }
               <div class="ed-card p-6">
                 <h2 class="bp-card-title">Payment Information</h2>
                 <p class="bp-caption mt-2">Coming soon.</p>

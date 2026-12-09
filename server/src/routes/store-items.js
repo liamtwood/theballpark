@@ -65,6 +65,17 @@ router.get('/counts', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/store/items/cart-demand — "Most Added This Month" (pV2-SUPPLIER-CART-
+// DEMAND-01). Top items by how many project carts they were added to this calendar
+// month, from the owner-run supplier_item_cart_demand view (self-scoped to the
+// caller's org). Returns both count and value so the profile card can flip views.
+// MUST precede GET /:id. org from JWT, never the body.
+router.get('/cart-demand', async (req, res, next) => {
+  try {
+    res.json(await ItemService.cartDemand(req.user.org_id));
+  } catch (err) { next(err); }
+});
+
 // pV2-BUILDUP-03 — an item's composition (options/components): child items via
 // parent_item_id. Same shape the Customize UI already consumes.
 const ItemComponentsSchema = z.object({

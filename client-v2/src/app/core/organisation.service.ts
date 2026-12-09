@@ -3,6 +3,7 @@ import { Observable } from 'rxjs';
 import { ApiService } from './api.service';
 import { GalleryImage } from './media/media.types';
 import { OrgImportPreview } from './admin-org.service';
+import { SocialLinks } from '../shared/social-links';
 
 /** pV2 Profile — /api/organisation shapes (server: routes/organisation.js). */
 export interface OrgProfile {
@@ -12,6 +13,9 @@ export interface OrgProfile {
   description: string | null;
   /** The org's own website — the Fetch anchor on the Profile editor. */
   website: string | null;
+  /** pV2-SOCIAL-LINKS-01 — social presence (every org); jsonb map keyed by
+   *  platform. Edited on the Profile card, shown on the supplier profile. */
+  socialLinks: SocialLinks;
   /** Org primary address (addresses satellite). `address` = line1. Only
    *  city/country are ever exposed publicly (address_locality); the rest stay
    *  owner/admin-private. */
