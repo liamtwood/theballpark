@@ -2,6 +2,50 @@
   "dev": [],
   "preview": [
     {
+      "version": "v0.14.1",
+      "name": "Store editor & catalogue polish",
+      "build": "v2.1314",
+      "date": "2026-12-10",
+      "datetime": "2026-12-10",
+      "env": "preview",
+      "notes": [
+        {
+          "area": "Store",
+          "items": [
+            {
+              "ref": "pV2-STORE-SELLMODE-UX-01",
+              "type": "improvement",
+              "feature": "Edit a package from the Listing",
+              "text": "Clicking an option pill (e.g. Bronze) on the Listing now opens that package's edit drawer right there — no jump to the Options tab. Edit its name, cost, unit and images in place."
+            },
+            {
+              "ref": "pV2-STORE-PACKAGES-01",
+              "type": "improvement",
+              "feature": "Clearer 'Serves' label",
+              "text": "The per-package 'Serves (guests per unit)' field is now simply 'Serves'."
+            },
+            {
+              "ref": "pV2-STORE-ADD-FROM-RAIL-01",
+              "type": "feature",
+              "feature": "Add product remembers the category",
+              "text": "In My Shop, drilling the category rail and clicking Add product now pre-fills the new item's category to wherever you were browsing — including its unit and sell-mode defaults."
+            }
+          ]
+        },
+        {
+          "area": "Marketplace",
+          "items": [
+            {
+              "ref": "pV2-CARDS-01",
+              "type": "improvement",
+              "feature": "Cards borrow a child's photo",
+              "text": "An item with no cover image of its own now shows the first variant or package photo instead of the 'Image coming soon' placeholder."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "v0.14.0",
       "name": "Hire items: quantity and duration, separately",
       "build": "v2.1313",

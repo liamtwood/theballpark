@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal, TemplateRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, model, output, signal, TemplateRef } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { LucideAngularModule } from 'lucide-angular';
@@ -50,6 +50,7 @@ export interface ChildRow {
          stays open as you move row to row (the form is mounted once; only selectedIndex
          changes). The layout class flips which one. -->
     <div class="bp-children-layout" [class.bp-children-layout--grid]="isGrid()">
+      @if (!drawerOnly()) {
       <div class="bp-children__master">
         @if (isGrid()) {
           <!-- GRID — scannable columns (BPIN · Name · Colour · Cost · Unit · Specify). Click a
@@ -190,12 +191,14 @@ export interface ChildRow {
           </div>
         }
       </div>
+      }
 
     <!-- Picklist: the per-row edit opens in the standard right-side drawer (app-drawer → p-drawer,
          appendTo body — positions correctly over any transformed ancestor). Buttons: the form sits
          below the chips as before. The images ride in via a TemplateRef, so the ONE form template
-         can be rendered in either place (Liam 2026-11-28). -->
-    @if (isGrid()) {
+         can be rendered in either place (Liam 2026-11-28). In drawerOnly mode there's no inline grid,
+         so the drawer is the only thing rendered (Liam 2026-12-10). -->
+    @if (isGrid() || drawerOnly()) {
       <app-drawer [(open)]="drawerOpen" [title]="selectedRow()?.name?.trim() || 'Details'" width="440px">
         <ng-container [ngTemplateOutlet]="childForm" />
       </app-drawer>
@@ -207,13 +210,13 @@ export interface ChildRow {
     <ng-template #childForm>
     @if (selectedRow(); as r) {
       <div class="flex flex-col gap-4">
-        <!-- Name/colour/cost/unit/specify are edited INLINE in the grid, so the drawer drops them
-             in picklist mode and keeps only images + description (Liam 2026-11-28). Buttons mode
-             has no grid, so it shows the full form. -->
-        @if (!isGrid()) {
+        <!-- Name, cost, unit + specify show in the drawer in BOTH presentations now (Liam 2026-12-10
+             — the picklist Edit drawer should edit them too, not only the inline grid). Colour stays
+             grid-only in picklist (the swatch column already edits it); buttons mode has no grid so it
+             shows the colour here. -->
         <div class="flex items-end gap-3">
           <app-edit-field class="flex-1" label="Product name" density="page" [editing]="true" [value]="r.name" (valueChange)="patch('name', $event)" />
-          @if (showColor()) {
+          @if (!isGrid() && showColor()) {
             <div class="shrink-0">
               <label class="bp-field-label block">Colour</label>
               <span class="relative mt-2 inline-block">
@@ -227,7 +230,6 @@ export interface ChildRow {
             </div>
           }
         </div>
-        }
 
         <!-- The row's own gallery — the host passes it as a template (upload logic stays there). -->
         @if (imagesTpl()) {
@@ -249,7 +251,6 @@ export interface ChildRow {
              edited by opening its card in the shop — not re-authored inline here. The grid keeps
              name/cost/unit/specify; the drawer keeps images + description. -->
 
-        @if (!isGrid()) {
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
           @if (showCost()) {
             <app-edit-field [label]="'Cost' + currencySuffix()" type="number" density="page" [editing]="true" [value]="r.cost" (valueChange)="patch('cost', $event)" />
@@ -262,7 +263,7 @@ export interface ChildRow {
               <app-edit-field label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="true" [value]="r.timeUnit" (valueChange)="patch('timeUnit', $event)" />
             }
             @case ('platter') {
-              <app-edit-field label="Serves (guests per unit)" type="number" density="page" [editing]="true" [value]="r.serves" (valueChange)="patch('serves', $event)" />
+              <app-edit-field label="Serves" type="number" density="page" [editing]="true" [value]="r.serves" (valueChange)="patch('serves', $event)" />
             }
             @case ('size') {
               <app-edit-field label="Size" type="select" density="page" [options]="sizeOptions()" [editing]="true" [value]="r.size" (valueChange)="patch('size', $event)" />
@@ -272,7 +273,6 @@ export interface ChildRow {
             }
           }
         </div>
-        }
 
         <button type="button" class="bp-btn-outline bp-body-small self-start" (click)="remove.emit(selectedIndex())">
           <lucide-icon name="trash-2" [size]="14" /> Remove this {{ label() }}
@@ -385,6 +385,10 @@ export class ItemChildrenEditorComponent {
   /** The host's per-row image gallery, passed as a template (not projected) so the form can be
    *  rendered either below the chips or inside the drawer. The host owns the upload handlers. */
   readonly imagesTpl = input<TemplateRef<unknown> | null>(null);
+  /** Drawer-only mount (Liam 2026-12-10): render JUST the overlay edit drawer, no inline grid/chips.
+   *  Lets a host (the Listing) open the SAME row editor in place by binding `drawerOpen`, without a
+   *  second copy of the grid. The drawer is body-appended, so it floats over whatever tab is shown. */
+  readonly drawerOnly = input<boolean>(false);
 
   readonly selectRow = output<number>();
   readonly add = output<void>();
@@ -423,8 +427,9 @@ export class ItemChildrenEditorComponent {
   // ── Grid presentation (Liam 2026-11-28) ──────────────────────────────────────
   protected readonly isGrid = computed(() => this.presentation() === 'picklist');
   /** The edit drawer's open state (grid mode) — opens when you work on a row, closes via its X.
-   *  It stays open and just re-binds as you move row to row. */
-  protected readonly drawerOpen = signal(false);
+   *  It stays open and just re-binds as you move row to row. A two-way model so a host can open it
+   *  from elsewhere (e.g. clicking an option pill on the Listing — Liam 2026-12-10). */
+  readonly drawerOpen = model<boolean>(false);
   /** Select a row AND open the drawer on it (row click / cell focus). */
   protected edit(index: number): void {
     this.selectRow.emit(index);

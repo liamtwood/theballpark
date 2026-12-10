@@ -45,7 +45,7 @@ function pluralise(word: string): string {
   template: `
     <!-- Media region — positioning context for the packages affordance + reveal. -->
     <div class="bp-item-card__media">
-      @if (item().coverUrl) {
+      @if (resolvedCover()) {
         <!-- First row eager (LCP); the rest lazy. NOTE: hidden tabs defer
              lazy images entirely (Chrome) — looks broken in headless
              previews, fine in real browsers. Default display = plain object-cover;
@@ -348,8 +348,23 @@ export class ItemCardComponent {
     this.quickView.emit(this.item().id);
   }
 
+  /** The cover to show: the item's own cover if it has one, else the first child that carries
+   *  an image (its hero, or its first). A parent with no photo but variants/packages that do gets
+   *  a real picture instead of the placeholder (Liam 2026-12-10). */
+  protected readonly resolvedCover = computed<string | null>(() => {
+    const own = this.item().coverUrl;
+    if (own) return own;
+    const kids = Array.isArray(this.item().children) ? (this.item().children as VariantChild[]) : [];
+    for (const c of kids) {
+      const imgs = Array.isArray(c?.images) ? c.images! : [];
+      const cover = imgs.find((i) => i?.is_hero)?.url ?? imgs[0]?.url ?? null;
+      if (cover) return cover;
+    }
+    return null;
+  });
+
   protected cardSrc(): string | null {
-    return sizedImage(this.item().coverUrl, 480);
+    return sizedImage(this.resolvedCover(), 480);
   }
 
   protected onFavClick(e: Event): void {
@@ -424,7 +439,11 @@ export class ItemCardComponent {
    *  the price is the item's own base/tier price. ONE source so fromPrice and unitSuffix
    *  can't diverge (Liam 2026-11-26). */
   protected readonly fromChild = computed<VariantChild | null>(() => {
-    const kids = (childrenOfType(this.item().children, 'variant') as VariantChild[])
+    // Variant AND space children are both priced OPTIONS of the parent (a Venue's rooms are
+    // type='space', Liam 2026-12-09) — the card's "From" price is the cheapest of either.
+    // Add-ons stay excluded (they're extras, not the offering).
+    const all = this.item().children;
+    const kids = ([...childrenOfType(all, 'variant'), ...childrenOfType(all, 'space')] as VariantChild[])
       .filter((v) => Number.isFinite(Number(v?.cost)) && Number(v?.cost) > 0);
     if (!kids.length) return null;
     return kids.reduce((lo, v) => (Number(v.cost) < Number(lo.cost) ? v : lo));

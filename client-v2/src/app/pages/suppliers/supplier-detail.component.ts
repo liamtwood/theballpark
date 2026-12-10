@@ -69,7 +69,7 @@ const WHATS_HOT = "What's Hot";
             @if (isOwner() && tab() === 'store') {
               <!-- pV2-STORE-01 — owner manages their own shop here. Only on the My Shop
                    (store) tab, not Profile / Shopfront (Liam 2026-11-02). -->
-              <a routerLink="/store/items/new" class="bp-btn-grad">
+              <a [routerLink]="['/store/items/new']" [queryParams]="newProductParams()" class="bp-btn-grad">
                 <lucide-icon name="plus" [size]="15" /> Add product
               </a>
             } @else if (isAgent()) {
@@ -292,6 +292,14 @@ export class SupplierDetailComponent {
   protected readonly favs = inject(FavouritesStore);
   /** The SAME store class the marketplace provides — pinned via :id. */
   protected readonly store = inject(MarketplaceStore);
+  /** "Add product" carries the rail's drilled-to category (deepest selected node) so a new item is
+   *  pre-classified where the owner was browsing (pV2-STORE-ADD-FROM-RAIL-01, Liam 2026-12-10). */
+  protected readonly newProductParams = computed<Record<string, string>>(() => {
+    const cat = this.store.subSubcategoryId() || this.store.subcategoryId() || this.store.categoryId();
+    const params: Record<string, string> = {};
+    if (cat) params['category'] = cat;
+    return params;
+  });
   /** Shared bulk multi-select (pV2-ITEM-BULK-ACTIONS-01) — the My Shop/Shop grid. */
   protected readonly selection = inject(ItemSelectionStore);
   /** The shared bulk bar (hosts the single-item reclassify picker too). */

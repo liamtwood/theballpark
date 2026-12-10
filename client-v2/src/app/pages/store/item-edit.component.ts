@@ -143,6 +143,37 @@ const WHATS_HOT = "What's Hot";
                Flex-col gap spaces the cards; the first card per tab sits tight to the tabs
                (no stray top margin). -->
           <div class="flex flex-col gap-4">
+          <!-- Per-package image gallery template — declared at the shared tab-parent scope so BOTH
+               the Options-tab editor and the Listing's drawer-only editor can project it into the
+               package edit drawer (Liam 2026-12-10). Renders nothing until an editor outlets it. -->
+          <ng-template #packageImagesTpl>
+            @if (selectedPackageRow(); as p) {
+              <app-image-gallery
+                entityType="item"
+                [images]="p.images"
+                [primaryUrl]="packageCoverUrl(p)"
+                [showSetCover]="false"
+                [searchSeed]="p.name || form().name"
+                [editable]="true"
+                [columns]="4"
+                [tileAspect]="'1 / 1'"
+                [maxSlots]="6"
+                (imagesChange)="onPackageImagesChange($event)"
+                (primarySet)="onPackageSetCover($event)"
+              />
+              <!-- Multi-image drop zone for this variant (Liam 2026-11-24). -->
+              <div class="bp-dropzone bp-dropzone--sm mt-2" [class.bp-dropzone--on]="variantDragOver()"
+                   (dragover)="$event.preventDefault(); variantDragOver.set(true)"
+                   (dragleave)="variantDragOver.set(false)"
+                   (drop)="onVariantDrop($event)"
+                   role="button" tabindex="0"
+                   (click)="vzInput.click()" (keydown.enter)="vzInput.click()">
+                <input #vzInput type="file" class="hidden" accept="image/*" multiple (change)="onVariantMultiFiles($any($event.target))" />
+                <lucide-icon name="upload" [size]="18" [strokeWidth]="1.5" />
+                <span class="bp-caption mt-1">{{ variantUploadingMulti() ? 'Uploading…' : 'Drop images to add several' }}</span>
+              </div>
+            }
+          </ng-template>
           @if (tab() === 'listing') {
           <!-- PRIMARY INFORMATION (open by default) — name + category on one line,
                description, cost. Renamed from "Product" (Liam). -->
@@ -173,11 +204,11 @@ const WHATS_HOT = "What's Hot";
                   </div>
                   @if (sellHelpOpen()) {
                     <dl class="bp-sellhelp">
-                      @for (p of sellPrimaries; track p.key) { <dt>{{ p.label }}</dt><dd>{{ p.hint }}</dd> }
+                      @for (p of visiblePrimaries(); track p.key) { <dt>{{ p.label }}</dt><dd>{{ p.hint }}</dd> }
                     </dl>
                   }
                   <div class="bp-sellpills mt-2">
-                    @for (p of sellPrimaries; track p.key) {
+                    @for (p of visiblePrimaries(); track p.key) {
                       <button type="button" class="bp-sellpill" [class.bp-sellpill--on]="activePrimary() === p.key" (click)="selectPrimary(p)">
                         {{ p.label }}@if (p.subs?.length) { <lucide-icon class="bp-sellpill__caret" name="chevron-down" [size]="13" /> }
                       </button>
@@ -202,14 +233,41 @@ const WHATS_HOT = "What's Hot";
                     <div class="bp-optpills">
                       @for (p of packages(); track $index) {
                         @if (p.name.trim()) {
-                          <span class="bp-optpill">
+                          <span class="bp-optpill" style="cursor: pointer;" role="button" tabindex="0"
+                                [attr.aria-label]="'Edit ' + p.name" [title]="'Edit ' + p.name"
+                                (click)="openPackageEditor($index)" (keydown.enter)="openPackageEditor($index)">
                             @if (p.color) { <span class="bp-optpill__sw" [style.background]="p.color"></span> }
                             {{ p.name }}
-                            <button type="button" class="bp-optpill__x" (click)="removeChild(packages, selectedPackage, $index)" [attr.aria-label]="'Remove ' + p.name"><lucide-icon name="x" [size]="12" /></button>
+                            <button type="button" class="bp-optpill__x" (click)="$event.stopPropagation(); removeChild(packages, selectedPackage, $index)" [attr.aria-label]="'Remove ' + p.name"><lucide-icon name="x" [size]="12" /></button>
                           </span>
                         }
                       }
                     </div>
+                    <!-- Drawer-only editor (Liam 2026-12-10): clicking a pill above opens the SAME
+                         per-package edit drawer IN PLACE on the Listing (body-appended overlay), so
+                         there's no jump to the Options tab. Same bindings as the Options-tab editor;
+                         only one is ever in the DOM (the tabs are mutually exclusive). -->
+                    <app-item-children-editor
+                      [drawerOnly]="true"
+                      [rows]="packages()"
+                      [selectedIndex]="selectedPackage()"
+                      label="package"
+                      [presentation]="packagesMeta().presentation"
+                      [showColor]="true"
+                      [showCost]="pricingMode() === 'each'"
+                      [currencySuffix]="currencySuffix()"
+                      [unitOptions]="unitOptions()"
+                      [timeUnitOptions]="timeUnitOptions()"
+                      [sizeOptions]="sizeOptions()"
+                      (selectRow)="selectedPackage.set($event)"
+                      (add)="addChild(packages, selectedPackage, soldAs() === 'spaces' ? 'capacity' : (form().unit || ''))"
+                      (remove)="removeChild(packages, selectedPackage, $event)"
+                      (patchRow)="patchChild(packages, selectedPackage(), $event.key, $event.value)"
+                      (patchAt)="patchChild(packages, $event.index, $event.key, $event.value)"
+                      (patchGroups)="patchChildGroups(packages, selectedPackage(), $event)"
+                      (reorder)="onChildReorder(packages, selectedPackage, $event)"
+                      [(drawerOpen)]="packageDrawerOpen"
+                      [imagesTpl]="packageImagesTpl" />
                   }
                 </div>
 
@@ -647,41 +705,14 @@ const WHATS_HOT = "What's Hot";
                   [timeUnitOptions]="timeUnitOptions()"
                   [sizeOptions]="sizeOptions()"
                   (selectRow)="selectedPackage.set($event)"
-                  (add)="addChild(packages, selectedPackage, soldAs() === 'spaces' ? 'capacity' : '')"
+                  (add)="addChild(packages, selectedPackage, soldAs() === 'spaces' ? 'capacity' : (form().unit || ''))"
                   (remove)="removeChild(packages, selectedPackage, $event)"
                   (patchRow)="patchChild(packages, selectedPackage(), $event.key, $event.value)"
                   (patchAt)="patchChild(packages, $event.index, $event.key, $event.value)"
                   (patchGroups)="patchChildGroups(packages, selectedPackage(), $event)"
                   (reorder)="onChildReorder(packages, selectedPackage, $event)"
+                  [(drawerOpen)]="packageDrawerOpen"
                   [imagesTpl]="packageImagesTpl" />
-                <ng-template #packageImagesTpl>
-                  @if (selectedPackageRow(); as p) {
-                    <app-image-gallery
-                      entityType="item"
-                      [images]="p.images"
-                      [primaryUrl]="packageCoverUrl(p)"
-                      [showSetCover]="false"
-                      [searchSeed]="p.name || form().name"
-                      [editable]="true"
-                      [columns]="4"
-                      [tileAspect]="'1 / 1'"
-                      [maxSlots]="6"
-                      (imagesChange)="onPackageImagesChange($event)"
-                      (primarySet)="onPackageSetCover($event)"
-                    />
-                    <!-- Multi-image drop zone for this variant (Liam 2026-11-24). -->
-                    <div class="bp-dropzone bp-dropzone--sm mt-2" [class.bp-dropzone--on]="variantDragOver()"
-                         (dragover)="$event.preventDefault(); variantDragOver.set(true)"
-                         (dragleave)="variantDragOver.set(false)"
-                         (drop)="onVariantDrop($event)"
-                         role="button" tabindex="0"
-                         (click)="vzInput.click()" (keydown.enter)="vzInput.click()">
-                      <input #vzInput type="file" class="hidden" accept="image/*" multiple (change)="onVariantMultiFiles($any($event.target))" />
-                      <lucide-icon name="upload" [size]="18" [strokeWidth]="1.5" />
-                      <span class="bp-caption mt-1">{{ variantUploadingMulti() ? 'Uploading…' : 'Drop images to add several' }}</span>
-                    </div>
-                  }
-                </ng-template>
               </div>
               }
               }
@@ -990,6 +1021,18 @@ export class ItemEditComponent {
   protected readonly itemId = this.route.snapshot.paramMap.get('id');
   protected readonly isEdit = !!this.itemId;
 
+  constructor() {
+    // pV2-STORE-ADD-FROM-RAIL-01 — "Add product" from a shop/marketplace category rail carries the
+    // selected node as ?category=<id> (any depth). On a NEW item, pre-fill that classification so
+    // the supplier doesn't re-pick what they were just browsing (Liam 2026-12-10). initCascadeFromLeaf
+    // resolves the ancestor path → top Category + cascade; the category-type effect then seeds
+    // unit/mode to match, exactly as picking it by hand would.
+    if (!this.itemId) {
+      const cat = this.route.snapshot.queryParamMap.get('category');
+      if (cat) void this.initCascadeFromLeaf(cat);
+    }
+  }
+
   /** pV2-STORE-ITEM-TABS-01 — editor tabs. The 'options' tab holds the mode's table
    *  (packages / bundle parts / spaces / cascading selector / volume) and is named for it;
    *  it's hidden for a plain Single item, which has no table (Liam 2026-12-02). */
@@ -1266,6 +1309,16 @@ export class ItemEditComponent {
   protected readonly packages = signal<PackageRow[]>([]);
   protected readonly selectedPackage = signal(0);
   protected readonly selectedPackageRow = computed<PackageRow | null>(() => this.packages()[this.selectedPackage()] ?? null);
+  /** Opens the package editor drawer (two-way bound into the children-editor). Set by clicking an
+   *  option pill on the Listing (Liam 2026-12-10). */
+  protected readonly packageDrawerOpen = signal(false);
+  /** From a Listing option pill → select that package and open its edit drawer IN PLACE, without
+   *  leaving the Listing. A drawer-only children-editor instance mounted on the Listing hosts the
+   *  (body-appended) drawer, so no tab switch is needed (Liam 2026-12-10). */
+  protected openPackageEditor(index: number): void {
+    this.selectedPackage.set(index);
+    this.packageDrawerOpen.set(true);
+  }
   // pV2-ADDONS-01 — Add-ons = the SAME child rows, type='addon' (Add Ons tab). Same editor.
   protected readonly addons = signal<PackageRow[]>([]);
   protected readonly selectedAddon = signal(0);
@@ -1312,9 +1365,9 @@ export class ItemEditComponent {
   // below drive highlight / hint / the "priced per …" note. Pure presentation.
   protected readonly sellPrimaries: { key: string; label: string; hint: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; hint?: string }[] }[] = [
     { key: 'single', label: 'Single', hint: 'One offering at one price', code: 'single' },
-    { key: 'package', label: 'Package', hint: 'You can offer any number of options and the shopper must pick 1 option', code: 'tiers',
+    { key: 'package', label: 'Options', hint: 'You can offer any number of options and the shopper must pick 1 option', code: 'tiers',
       subs: [
-        { code: 'tiers', label: 'Tier' },
+        { code: 'tiers', label: 'Package' },
         { code: 'sizes', label: 'Size' },
         { code: 'ranks', label: 'Level' },
         { code: 'colours', label: 'Colour' },
@@ -1420,6 +1473,97 @@ export class ItemEditComponent {
     if (s === 'single' || s === 'volume') return 'single';
     return s; // bundle | levels
   });
+  // pV2-STORE-CATTYPE-01 (prototype — Venue only, Liam 2026-12-09). A category can SEED the
+  // sell mode on a brand-new item and then lock the selector to that type. Gated so it NEVER
+  // reshapes a saved item: the old version re-seeded on EVERY category change (including after
+  // save), which was the odd behaviour. Here the seed fires once — only before the first save
+  // and only while the mode is untouched — and the lock keys off activePrimary() (NOT soldAs,
+  // whose 'single' code is shared with Venue's "Single Space"), so a saved item whose category
+  // is later changed to Venue keeps its real pill visible and is never silently reshaped.
+  /** The selected category's sell "type". Prototype: a name match; becomes a real map later.
+   *  'rent' folds to 'hire' (US/UK synonym). */
+  protected readonly categoryType = computed<string | null>(() => {
+    const n = (this.topCategoryName() ?? '').toLowerCase();
+    if (/\bvenue\b/.test(n)) return 'venue';
+    // Hire BEFORE build so "Structure - Hire" is a hire, not a set-build (Liam 2026-12-10).
+    if (/\bhire\b|\brent\b/.test(n)) return 'hire';
+    if (/\bbuild\b/.test(n)) return 'setbuild';
+    if (/\bcater/.test(n)) return 'catering';
+    return null;
+  });
+  /** The BASELINE sell pills every category starts from (Liam 2026-12-10): Single · Package ·
+   *  Bundle. Build / Venue / Many Options are NOT in the base — a category type must enable them. */
+  private readonly BASE_PRIMARIES = ['single', 'package', 'bundle'];
+  /** Each category type is a DELTA on the base: `replace` stands alone (Venue is Venue only), else
+   *  `add` / `remove` adjust the base (Set Build adds Build; Catering removes Bundle). Hire keeps the
+   *  base pills and only seeds a unit (see CATEGORY_UNIT), so it needs no pill delta. Prototype map —
+   *  grows as we add types (Liam 2026-12-09/10). */
+  private readonly CATEGORY_DELTA: Record<string, { replace?: string[]; add?: string[]; remove?: string[] }> = {
+    venue: { replace: ['venue'] },
+    setbuild: { add: ['build'] },
+    catering: { remove: ['bundle'] },
+  };
+  /** Category types that SEED a default mode on a fresh item (others only filter the pills).
+   *  Hire needs none — Single is already the natural default. */
+  private readonly CATEGORY_SEED: Record<string, string> = { venue: 'venue' };
+  /** Category types that SEED a default UNIT on a fresh item (hire → time, priced per week). */
+  private readonly CATEGORY_UNIT: Record<string, { unit: string; timeUnit: string }> = {
+    hire: { unit: 'time', timeUnit: 'week' },
+  };
+  /** The allowed pill keys for the current category = base + its delta (never empty; an unmapped
+   *  category just gets the base). */
+  protected readonly allowedPrimaries = computed<string[]>(() => {
+    const t = this.categoryType();
+    const d = t ? this.CATEGORY_DELTA[t] : undefined;
+    if (d?.replace) return d.replace;
+    let set = [...this.BASE_PRIMARIES];
+    if (d?.add) set.push(...d.add.filter((k) => !set.includes(k)));
+    if (d?.remove) set = set.filter((k) => !d.remove!.includes(k));
+    return set;
+  });
+  /** The sell pills to show — the category's allowed set (base + delta), for BOTH fresh and saved
+   *  items (a saved furniture-hire item should still show the hire set, not everything — Liam
+   *  2026-12-10). The one escape hatch: if the item's current mode is OUTSIDE its category's set
+   *  (e.g. a Build item later recategorised to a hire category), show every pill so it's never
+   *  orphaned. Reshaping is still fresh-only (the alignment effect), so a saved item is never
+   *  silently changed — only ever shown its relevant pills. */
+  protected readonly visiblePrimaries = computed(() => {
+    const allow = this.allowedPrimaries();
+    const active = this.activePrimary();
+    if (active && !allow.includes(active)) return this.sellPrimaries;
+    return this.sellPrimaries.filter((p) => allow.includes(p.key));
+  });
+  /** The category type the mode was last aligned to — so we re-align only when the category
+   *  actually CHANGES, never on every mode tweak (a declined replace-dialog must not re-trigger
+   *  alignment in a loop). Plain field (not a signal): it gates the effect without tracking. */
+  private _lastCatType: string | null | undefined = undefined;
+  /** Align the sell MODE + UNIT to the category, on a fresh, never-saved item only. Fires when the
+   *  category TYPE changes: if the current mode isn't one the new category allows, it lands on the
+   *  category's seed (Venue → Venue) or its first allowed pill (Hire → Single) — so switching
+   *  hire → venue → hire re-hides the pills instead of stranding them. The fresh-only guard means
+   *  a SAVED item is never reshaped (the original category-coupling bug — Liam 2026-12-10). */
+  private readonly _seedFromCategory = effect(() => {
+    if (this.isEdit || this.createdId()) {              // only before the first save
+      this._lastCatType = undefined;                    // reset so a later fresh item re-aligns
+      return;
+    }
+    const t = this.categoryType();
+    // UNIT — independent of mode: seed only while the item still has no unit (so a supplier's own
+    // unit choice is never overwritten).
+    const u = t ? this.CATEGORY_UNIT[t] : null;
+    if (u && !this.form().unit) this.patch({ unit: u.unit, time_unit: u.timeUnit });
+    // MODE — re-align only on an actual category-type change.
+    const changed = t !== this._lastCatType;
+    this._lastCatType = t;
+    if (!changed) return;
+    const allow = this.allowedPrimaries();
+    const active = this.activePrimary();
+    if (active && allow.includes(active)) return;       // already in an allowed mode → nothing to do
+    // Not in an allowed mode → land on the category's seed, else its first allowed pill.
+    const seedKey = (t ? this.CATEGORY_SEED[t] : null) ?? allow[0];
+    const primary = this.sellPrimaries.find((p) => p.key === seedKey);
+    if (primary) this.selectPrimary(primary);
+  });
   /** The sub-templates of the active primary (Single → One Cost / Volume; Package → its
    *  label-templates; Bundle → Fixed Price / Custom) — the reveal row. */
   protected readonly activeSubs = computed(() => {
@@ -1440,17 +1584,23 @@ export class ItemEditComponent {
   /** Pick a primary → remember it (disambiguates shared codes) + apply its first sub (so Venue
    *  lands on the simple Single Space, Package on Tier, etc.), or its bare code when it has none. */
   protected selectPrimary(p: { key: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; byUnit?: boolean; forceUnit?: boolean }[] }): void {
+    // Remember the pick up front (so activePrimary resolves shared codes), but REVERT it if the
+    // mode switch is declined — e.g. the "Change how this is sold?" replace-options dialog is
+    // cancelled. Otherwise pickedPrimary strands on a primary whose code the item isn't in, so
+    // activePrimary falls back to deriving the OLD primary and the pill looks dead / snaps back
+    // to Venue (Liam 2026-12-10).
+    const prev = this.pickedPrimary();
     this.pickedPrimary.set(p.key);
     // Land on the primary's first sub (Venue → Single Space, Package → Tier), or its bare
     // code when it has none (Single/Many Options).
     const first = p.subs?.[0];
-    if (first) this.selectSub(first);
-    else void this.applySellMode(p.code);
+    const applied = first ? this.selectSub(first) : this.applySellMode(p.code);
+    void applied.then((ok) => { if (!ok) this.pickedPrimary.set(prev); });
   }
   /** The lead label for the sub-row, by primary. */
   protected readonly subLead = computed<string>(() => {
     switch (this.activePrimary()) {
-      case 'package': return 'Style';
+      case 'package': return 'What options can a customer choose from?';
       case 'venue': return 'Spaces';
       case 'bundle': return 'Parts';
       case 'build': return 'Scope';
@@ -1470,7 +1620,7 @@ export class ItemEditComponent {
   }
   /** Pick a sub. Switches mode if the code differs, then applies the sub's config — multi-pick
    *  (Venue) or the lock default (Bundle, re-stamped onto existing parts). */
-  protected selectSub(s: { code: SellModeCode; label?: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; forceUnit?: boolean }): void {
+  protected selectSub(s: { code: SellModeCode; label?: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; forceUnit?: boolean }): Promise<boolean> {
     const apply = (): void => {
       if (s.select) this.patchPackagesMeta({ select: s.select });
       if (s.lock !== undefined) {
@@ -1497,8 +1647,9 @@ export class ItemEditComponent {
         this.patchPackagesMeta({ label: s.label });
       }
     };
-    if (this.soldAs() !== s.code) void this.applySellMode(s.code).then(apply);
-    else apply();
+    if (this.soldAs() !== s.code) return this.applySellMode(s.code).then((ok) => { if (ok) apply(); return ok; });
+    apply();
+    return Promise.resolve(true);
   }
   /** Does the parent carry a price (Single/Volume/Levels/Bundle) or is it child-priced
    *  (Package/Venue — each option/space sets its own)? Drives the cost display. */
@@ -1551,8 +1702,8 @@ export class ItemEditComponent {
     return this.packages().length ? 'custom' : 'single';
   });
   /** Pick a sell mode — seeds the composition; confirms before replacing edited rows. */
-  protected async applySellMode(code: SellModeCode): Promise<void> {
-    if (code === this.soldAs() && this.packagesMeta().soldAs) return;
+  protected async applySellMode(code: SellModeCode): Promise<boolean> {
+    if (code === this.soldAs() && this.packagesMeta().soldAs) return true;
     const seed = sellModeSeed(code);
     // Only warn once the USER has actually entered option data — a cost, a description or
     // an image. Freshly SEEDED rows (Bronze/Silver/Gold names only, no price) don't count,
@@ -1576,7 +1727,7 @@ export class ItemEditComponent {
         confirmLabel: 'Replace',
         danger: true,
       });
-      if (!ok) return;
+      if (!ok) return false;
     }
     this.packagesMeta.set({ ...seed.meta, soldAs: code });
     // Bundle / Build author their PARTS as child rows in the parts grid — flip the Add Ons
@@ -1590,6 +1741,7 @@ export class ItemEditComponent {
       this.selectedPackage.set(0);
     }
     this.scheduleSave();
+    return true;
   }
   protected readonly presentationOptions: EditFieldOption[] = [{ label: 'Buttons', value: 'buttons' }, { label: 'Picklist', value: 'picklist' }];
   protected readonly selectOptions: EditFieldOption[] = [{ label: 'Pick one', value: 'one' }, { label: 'Multipick', value: 'multi' }];
@@ -2333,9 +2485,7 @@ export class ItemEditComponent {
     } catch (e) {
       // A unique-name clash (items_org_name_uidx) is a user-actionable case, not a
       // generic failure — name it so they can rename instead of retrying blindly.
-      const err = e as { status?: number; error?: { error?: string } } | null;
-      const dup = err?.status === 409 && err?.error?.error === 'name_taken'
-        || /items_org_name_uidx|duplicate key|name_taken/i.test(`${errorDetail(e)} ${JSON.stringify(e ?? '')}`);
+      const dup = this.isDuplicateNameError(e);
       this.toast.add(dup
         ? { severity: 'warn', summary: 'That name is already taken', detail: `You already have an item called “${f.name.trim()}”. Give this one a different name to save.`, life: 6000 }
         : { severity: 'error', summary: "Couldn't save — please try again.", detail: errorDetail(e), life: 5000 });
@@ -2366,6 +2516,16 @@ export class ItemEditComponent {
     return this.editing() && !this.isModerator() && !this.isViewer()
       && !!f.name.trim() && !!f.category_id;
   }
+  /** The item name that last clashed with an existing one (unique-name violation) while
+   *  CREATING. While set, autosave stops retrying the create until the name changes — so a
+   *  known-duplicate name doesn't re-hit the server (and re-open the dialog) on every edit. */
+  private readonly duplicateName = signal<string | null>(null);
+  /** A unique-name clash (items_org_name_uidx / 409 name_taken) vs any other failure. */
+  private isDuplicateNameError(e: unknown): boolean {
+    const err = e as { status?: number; error?: { error?: string } } | null;
+    return (err?.status === 409 && err?.error?.error === 'name_taken')
+      || /items_org_name_uidx|duplicate key|name_taken/i.test(`${errorDetail(e)} ${JSON.stringify(e ?? '')}`);
+  }
   /** Debounced trigger — call from any edit handler; collapses rapid edits. */
   protected scheduleSave(): void {
     if (!this.autosaveEligible()) return;
@@ -2378,8 +2538,19 @@ export class ItemEditComponent {
     // read a null id and insert the same name (duplicate-name violation). The running
     // save sets createdId before releasing, so a dropped tick is already covered.
     if (this.saveBusy) return;
-    this.saveBusy = true;
+    const f = this.form();
     const id = this.effectiveId();
+    // A NEW item whose name already clashed: don't keep retrying the create (or re-nag) until
+    // the supplier changes the name — otherwise every keystroke re-hits the unique-name
+    // violation and the item silently never saves (Liam 2026-12-09).
+    if (!id) {
+      const clashed = this.duplicateName();
+      if (clashed !== null) {
+        if (clashed === f.name.trim()) return;  // same clashing name — skip silently
+        this.duplicateName.set(null);           // name changed — allow a fresh attempt
+      }
+    }
+    this.saveBusy = true;
     const cs = this.currentStatus();
     // New items (no id yet) are born as drafts; existing items keep their status.
     const status: 'draft' | 'pending' | 'approved' = !id ? 'draft' : cs === 'approved' ? 'approved' : cs === 'pending' ? 'pending' : 'draft';
@@ -2399,8 +2570,25 @@ export class ItemEditComponent {
       if (savedId && !this.targetOrgId) { await this.persistVariants(savedId); await this.persistAddons(savedId); await this.persistBundleParts(savedId); await this.persistSpaces(savedId); }
       this.saveState.set('saved');
     } catch (e) {
-      console.warn('[ItemEdit] autosave failed', e);
-      this.saveState.set('error');
+      // A duplicate-name clash on a CREATE is user-actionable, not a generic failure. The
+      // autosave used to swallow it (console warn + red pill), so the item silently never
+      // saved. Surface a blocking dialog and remember the clashing name so we stop retrying
+      // until it's changed (Liam 2026-12-09).
+      if (!id && this.isDuplicateNameError(e)) {
+        this.duplicateName.set(f.name.trim());
+        this.saveState.set('idle');
+        void this.confirm.ask({
+          title: 'That name is already taken',
+          message: `You already have an item called “${f.name.trim()}”. Give this one a different name and it'll save automatically.`,
+          confirmLabel: 'OK',
+          cancelLabel: 'Close',
+          danger: false,
+          icon: 'copy',
+        });
+      } else {
+        console.warn('[ItemEdit] autosave failed', e);
+        this.saveState.set('error');
+      }
     } finally {
       this.saveBusy = false;
     }
