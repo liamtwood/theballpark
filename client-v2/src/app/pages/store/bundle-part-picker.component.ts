@@ -6,7 +6,7 @@ import { LucideAngularModule } from 'lucide-angular';
 import { DrawerComponent } from '../../shared/drawer/drawer.component';
 import { CatalogueService } from '../../core/marketplace/catalogue.service';
 import { StoreItemService, VariantRow } from '../../core/store/store-item.service';
-import { CatalogueItem } from '../../shared/catalogue/catalogue.types';
+import { CatalogueItem, CategoryInfo } from '../../shared/catalogue/catalogue.types';
 import { GalleryImage } from '../../core/media/media.types';
 
 /** The seed a picked catalogue item (+ optional variant) hands back to the host, shaped to
@@ -37,6 +37,14 @@ export interface BundlePartPick {
     <app-drawer [(open)]="open" title="Add part from catalogue" width="560px" [hasFooter]="true" (closed)="reset()">
       <!-- STEP 1 — pick an item from your catalogue -->
       @if (!selected()) {
+        <!-- Category filter — defaults to the parent item's category so the list opens scoped to
+             what you're building; "All categories" widens it (Liam 2026-12-10). -->
+        @if (categories().length) {
+          <select class="bp-input-field mb-2 w-full" [ngModel]="category()" (ngModelChange)="category.set($event)" aria-label="Filter by category">
+            <option value="">All categories</option>
+            @for (c of categories(); track c.id) { <option [value]="c.id">{{ c.name }}</option> }
+          </select>
+        }
         <div class="flex h-9 items-center gap-2 rounded-[var(--radius-field)] border border-hairline bg-surface px-3">
           <lucide-icon name="search" [size]="15" class="text-muted" />
           <input type="search" class="w-full border-none bg-transparent p-0 text-md outline-none placeholder:text-muted focus:ring-0"
@@ -131,10 +139,19 @@ export class BundlePartPickerComponent {
   readonly supplierId = input<string | null>(null);
   /** The bundle item's own id — excluded from the list (a bundle can't contain itself). */
   readonly excludeId = input<string | null>(null);
+  /** The parent item's top-level category — the picker's category filter DEFAULTS here so the list
+   *  opens scoped to what you're building (pV2-ADDONS-BUNDLE-REF-01, Liam 2026-12-10). Null ⇒ All. */
+  readonly defaultCategoryId = input<string | null>(null);
   /** A part was chosen — the host folds it into the Add-Ons grid. */
   readonly picked = output<BundlePartPick>();
 
   protected readonly search = signal('');
+  /** The category filter — follows `defaultCategoryId` (resets to it whenever the parent's category
+   *  changes), but a manual pick sticks for the session. '' = All categories. */
+  protected readonly category = linkedSignal<string | null, string>({
+    source: () => this.defaultCategoryId(),
+    computation: (def) => def ?? '',
+  });
   protected readonly selected = signal<CatalogueItem | null>(null);
   protected readonly qty = signal<string>('1');
 
@@ -144,10 +161,16 @@ export class BundlePartPickerComponent {
     params: () => {
       const supplier = this.supplierId();
       if (!this.open() || !supplier) return undefined;
-      return { supplier, q: this.search().trim() || undefined, rev: this.catalogue.rev() };
+      return { supplier, cat: this.category() || undefined, q: this.search().trim() || undefined, rev: this.catalogue.rev() };
     },
-    loader: ({ params }) => this.catalogue.items({ supplier: params.supplier, q: params.q }),
+    loader: ({ params }) => this.catalogue.items({ supplier: params.supplier, cat: params.cat, q: params.q }),
   });
+  /** Top-level categories for the filter dropdown — loaded while the drawer is open. */
+  protected readonly categoriesRes = resource({
+    params: () => (this.open() ? { rev: this.catalogue.rev() } : undefined),
+    loader: () => this.catalogue.categories(),
+  });
+  protected readonly categories = computed<CategoryInfo[]>(() => this.categoriesRes.value() ?? []);
   protected readonly items = computed<CatalogueItem[]>(() => {
     const ex = this.excludeId();
     // Top-level items only (no variant/addon children) and never the bundle itself.
@@ -203,7 +226,7 @@ export class BundlePartPickerComponent {
 
   protected choose(it: CatalogueItem): void { this.selected.set(it); this.variantId.set(''); this.qty.set('1'); }
   protected back(): void { this.selected.set(null); this.variantId.set(''); }
-  protected reset(): void { this.selected.set(null); this.variantId.set(''); this.search.set(''); this.qty.set('1'); }
+  protected reset(): void { this.selected.set(null); this.variantId.set(''); this.search.set(''); this.qty.set('1'); this.category.set(this.defaultCategoryId() ?? ''); }
 
   protected emit(): void {
     const it = this.selected();

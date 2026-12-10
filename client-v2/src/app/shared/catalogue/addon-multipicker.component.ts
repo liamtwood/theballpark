@@ -87,8 +87,21 @@ export interface AddedAddon {
               </div>
             } @else {
               <!-- £0 PACKAGE container: no qty / price of its own (the counts live on the add-ons);
-                   just a header over its lines (Liam 2026-11-28). -->
-              <div class="bp-addon-pick__pkghead">{{ p.name }}</div>
+                   just a header over its lines (Liam 2026-11-28). A priced-from-parts TIME bundle
+                   still needs its duration selector here — the parts total scales with it, so the
+                   stepper rides on the header row (Liam 2026-12-10). -->
+              @if (parentIsTime()) {
+                <div class="bp-addon-pick__item">
+                  <span class="bp-addon-pick__nameblock">
+                    <span class="bp-addon-pick__name font-semibold">{{ p.name }}</span>
+                  </span>
+                  <app-qty-input class="bp-addon-pick__qty" [value]="parentPeriods()" [label]="p.name + ' duration'" (qtyCommit)="parentPeriods.set($event)" />
+                  <span class="bp-addon-pick__qtyunit">{{ parentPeriodsLabel() }}</span>
+                  <span class="bp-addon-pick__rm-spacer"></span>
+                </div>
+              } @else {
+                <div class="bp-addon-pick__pkghead">{{ p.name }}</div>
+              }
             }
           }
           <!-- Install is a live % of the PRIMARY, so its row sits directly UNDER the parent (not
@@ -120,15 +133,19 @@ export interface AddedAddon {
                     <span class="bp-addon-pick__rate">{{ x.cost | currency: 'GBP' : 'symbol' : '1.0-0' }} {{ unitOf(x) }}</span>
                   }
                 </span>
-                <!-- pV2-STORE-BUNDLE-01 — a LOCKED bundle part shows its fixed qty (no stepper);
-                     an unlocked included part dials to 0 (min 0, can't remove — skip by zeroing);
-                     an optional add-on is a normal stepper (min 1) + remove. -->
-                @if (x.lock) {
+                <!-- pV2-STORE-BUNDLE-01 — the bundle's COST is the lock now (Liam 2026-12-10): a
+                     folded part (bundle has a fixed price) shows its fixed qty, no stepper; with no
+                     fixed price the shopper adjusts quantities (min 0, can't remove — skip by zeroing)
+                     and the price totals live. An optional add-on is a normal stepper (min 1) + remove. -->
+                @if (folded(x)) {
                   <span class="bp-addon-pick__qtyfixed">{{ x.qty }}</span>
                 } @else {
                   <app-qty-input class="bp-addon-pick__qty" [value]="x.qty" [min]="x.included ? 0 : 1" [label]="x.name" (qtyCommit)="setQty(ln.i, $event)" />
                 }
-                <span class="bp-addon-pick__qtyunit">{{ qtyUnit(x) }}</span>
+                <!-- Included (bundle) parts are a COUNT, not a duration (the bundle owns the unit —
+                     e.g. the whole set is "per week", a part is just "× 4"). So no per-part qty-unit
+                     for the bundle group; Spaces/Add-ons keep theirs (Liam 2026-12-10). -->
+                <span class="bp-addon-pick__qtyunit">{{ g.key === 'bundle' ? '' : qtyUnit(x) }}</span>
                 <!-- A part folds into the set price (no price shown) when the parent is priced; a £0
                      inclusion likewise. Per-line totals are lighter than the headline Total (Liam 2026-12-03). -->
                 <span class="bp-addon-pick__price bp-addon-pick__price--item">@if (x.cost * x.qty && !folded(x)) { {{ x.cost * x.qty | currency: 'GBP' : 'symbol' : '1.0-0' }} }</span>
@@ -369,7 +386,16 @@ export class AddonMultipickerComponent {
   });
   protected readonly total = computed(() => {
     const parentCost = this.parentCartSubtotal();
-    return parentCost + this.added().reduce((s, x) => s + (this.folded(x) ? 0 : x.cost * x.qty), 0) + this.installAmount();
+    const mult = this.parentMult();
+    const timed = this.parentIsTime();
+    const parts = this.added().reduce((s, x) => {
+      if (this.folded(x)) return s;
+      const line = x.cost * x.qty;
+      // A priced-from-parts time bundle has no fixed-price parent carrying the duration, so the
+      // PARTS (the bundle's price) scale with it — "parts total × N weeks" (Liam 2026-12-10).
+      return s + (timed && this.groupKeyOf(x) === 'bundle' ? line * mult : line);
+    }, 0);
+    return parentCost + parts + this.installAmount();
   });
   /** A bundle's price is the PARENT's price if it has one, else the sum of its children (Liam
    *  2026-12-03). So an INCLUDED bundle part folds into the set price — no price shown, £0 to the
@@ -452,7 +478,7 @@ export class AddonMultipickerComponent {
   }
   protected setQty(i: number, q: number): void {
     const row = this.added()[i];
-    if (!row || row.lock) return; // locked bundle part — qty is fixed
+    if (!row || this.folded(row)) return; // folded = bundle has a fixed price → qty is fixed (Liam 2026-12-10)
     // Included (bundle) parts dial to 0 (can't remove, but can be skipped); optional add-ons ≥ 1.
     const floor = row.included ? 0 : 1;
     const n = Math.max(floor, Math.floor(Number(q)) || 0);

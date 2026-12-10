@@ -61,9 +61,11 @@ export interface ChildRow {
               <span>Name</span>
               <span>Qty</span>
               @if (showCost()) { <span class="bp-children-grid__costhead">Cost{{ currencySuffix() }}@if (estimateEdit()) { <lucide-icon name="layers" [size]="12" /> }</span> }
-              <span>Unit</span>
-              <span>Specify</span>
-              <span class="bp-children-grid__ctr">Lock</span>
+              @if (showUnit()) {
+                <span>Unit</span>
+                <span>Specify</span>
+              }
+              @if (showLock()) { <span class="bp-children-grid__ctr">Lock</span> }
               <span class="bp-children-grid__ctr">Edit</span>
               <span class="bp-children-grid__ctr"><lucide-icon name="trash-2" [size]="12" /></span>
             </div>
@@ -108,6 +110,7 @@ export interface ChildRow {
                     }
                   </span>
                 }
+                @if (showUnit()) {
                 <select class="bp-cell bp-cell--select" [ngModel]="r.unit"
                         (focus)="selectRow.emit($index)" (click)="$event.stopPropagation()"
                         (ngModelChange)="emitAt($index, 'unit', $event)">
@@ -142,12 +145,16 @@ export interface ChildRow {
                   }
                   @default { <span class="bp-children-grid__muted">—</span> }
                 }
-                <!-- Lock — a locked part's qty is fixed for the buyer (pV2-ADDONS-02). -->
+                }
+                <!-- Lock — a locked part's qty is fixed for the buyer (pV2-ADDONS-02). Hidden for
+                     bundles, where the bundle's cost field is the lock (Liam 2026-12-10). -->
+                @if (showLock()) {
                 <button type="button" class="bp-children-grid__lock" [class.is-on]="r.lock"
                         [attr.aria-pressed]="r.lock" [attr.aria-label]="r.lock ? 'Locked' : 'Unlocked'"
                         (click)="$event.stopPropagation(); selectRow.emit($index); emitAt($index, 'lock', (!r.lock).toString())">
                   <lucide-icon [name]="r.lock ? 'lock' : 'lock-open'" [size]="14" />
                 </button>
+                }
                 <!-- Edit — opens the drawer (images + description) for this row. -->
                 <button type="button" class="bp-children-grid__editbtn" aria-label="Edit details"
                         (click)="$event.stopPropagation(); edit($index)">
@@ -255,21 +262,23 @@ export interface ChildRow {
           @if (showCost()) {
             <app-edit-field [label]="'Cost' + currencySuffix()" type="number" density="page" [editing]="true" [value]="r.cost" (valueChange)="patch('cost', $event)" />
           }
-          <app-edit-field label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="true" [value]="r.unit" (valueChange)="patch('unit', $event)" />
-          <!-- The unit-driven "specify" field — same as the item itself (Liam 2026-11-25):
-               time → granularity (week), platter → serves, size → size, capacity → guests. -->
-          @switch (r.unit) {
-            @case ('time') {
-              <app-edit-field label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="true" [value]="r.timeUnit" (valueChange)="patch('timeUnit', $event)" />
-            }
-            @case ('platter') {
-              <app-edit-field label="Serves" type="number" density="page" [editing]="true" [value]="r.serves" (valueChange)="patch('serves', $event)" />
-            }
-            @case ('size') {
-              <app-edit-field label="Size" type="select" density="page" [options]="sizeOptions()" [editing]="true" [value]="r.size" (valueChange)="patch('size', $event)" />
-            }
-            @case ('capacity') {
-              <app-edit-field label="Max capacity (guests)" type="number" density="page" [editing]="true" [value]="r.capacity" (valueChange)="patch('capacity', $event)" />
+          @if (showUnit()) {
+            <app-edit-field label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="true" [value]="r.unit" (valueChange)="patch('unit', $event)" />
+            <!-- The unit-driven "specify" field — same as the item itself (Liam 2026-11-25):
+                 time → granularity (week), platter → serves, size → size, capacity → guests. -->
+            @switch (r.unit) {
+              @case ('time') {
+                <app-edit-field label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="true" [value]="r.timeUnit" (valueChange)="patch('timeUnit', $event)" />
+              }
+              @case ('platter') {
+                <app-edit-field label="Serves" type="number" density="page" [editing]="true" [value]="r.serves" (valueChange)="patch('serves', $event)" />
+              }
+              @case ('size') {
+                <app-edit-field label="Size" type="select" density="page" [options]="sizeOptions()" [editing]="true" [value]="r.size" (valueChange)="patch('size', $event)" />
+              }
+              @case ('capacity') {
+                <app-edit-field label="Max capacity (guests)" type="number" density="page" [editing]="true" [value]="r.capacity" (valueChange)="patch('capacity', $event)" />
+              }
             }
           }
         </div>
@@ -372,6 +381,13 @@ export class ItemChildrenEditorComponent {
    *  mode. The unit-driven "specify" field shows for ALL children (Liam 2026-11-25). */
   readonly showColor = input<boolean>(true);
   readonly showCost = input<boolean>(true);
+  /** Show the Unit + Specify columns/fields. A fixed-price bundle has ONE unit (set on the bundle),
+   *  so its parts are just quantities — the per-part unit is dropped there (Liam 2026-12-10). */
+  readonly showUnit = input<boolean>(true);
+  /** Show the per-row Lock column. Bundles no longer lock individual parts — the bundle's cost field
+   *  IS the lock (enter a cost → fixed set; leave empty → priced from parts) — so it's hidden there
+   *  (Liam 2026-12-10). */
+  readonly showLock = input<boolean>(true);
   /** Set Build scope only — the cost is built up from the child's OWN estimate, so each
    *  row shows a layers button that opens that child's cost build-up (Liam 2026-12-04). */
   readonly estimateEdit = input<boolean>(false);
@@ -442,8 +458,8 @@ export class ItemChildrenEditorComponent {
     cols.push('minmax(0, 1.6fr)');                   // Name
     cols.push('4rem');                               // Qty
     if (this.showCost()) cols.push(this.estimateEdit() ? '7.75rem' : '5.5rem');  // Cost (+layers btn in scope)
-    cols.push('minmax(0, 1fr)', 'minmax(0, 1fr)');   // Unit · Specify
-    cols.push('2.75rem');                            // Lock
+    if (this.showUnit()) cols.push('minmax(0, 1fr)', 'minmax(0, 1fr)');   // Unit · Specify
+    if (this.showLock()) cols.push('2.75rem');       // Lock
     cols.push('2.5rem');                             // Edit (opens the drawer)
     cols.push('2.5rem');                             // Trash (remove inline)
     return cols.join(' ');

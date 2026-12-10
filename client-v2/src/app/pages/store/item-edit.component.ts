@@ -36,7 +36,7 @@ import { ItemVariantPickerComponent } from '../../shared/catalogue/item-variant-
 import { CustomizeDialogComponent } from '../projects/customize-dialog.component';
 import { estimateTotal } from '../projects/estimate-total.util';
 import { DecimalPipe } from '@angular/common';
-import { VariantMatrix, normalizeVariants, variantMatrixFor } from '../../shared/catalogue/variants.util';
+import { VariantMatrix, normalizeVariants, unitLabelFor, variantMatrixFor } from '../../shared/catalogue/variants.util';
 import { SellModeCode, ALL_SELL_MODES, sellModeSeed } from './sell-modes';
 
 interface ItemForm {
@@ -291,8 +291,10 @@ const WHATS_HOT = "What's Hot";
                           <span class="bp-body-small tabular-nums text-secondary">Estimate £{{ estimateTotal() | number: '1.0-0' }}</span>
                         }
                         <!-- Build is priced from its scope parts (each costed in its own estimate),
-                             not the item's own component build-up — so hide the build-up button. -->
-                        @if (soldAs() !== 'build') {
+                             not the item's own component build-up — so hide the build-up button.
+                             Bundle's price lives on its own tab (fixed price + parts total), so hide
+                             it there too (Liam 2026-12-10). -->
+                        @if (soldAs() !== 'build' && soldAs() !== 'bundle') {
                         <button type="button"
                                 class="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-input)] text-muted transition-colors hover:bg-fill hover:text-[var(--theme-accent)]"
                                 title="Build up the cost from components" aria-label="Open cost build-up" (click)="customizeOpen.set(true)">
@@ -307,13 +309,15 @@ const WHATS_HOT = "What's Hot";
                   } @else if (pricingMode() === 'each' && usesPackageStyle()) {
                     <p class="bp-caption text-secondary mt-1">Set a price for each <strong class="text-text">{{ packagesMeta().label || 'style' }}</strong> on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
                   } @else if (soldAs() === 'bundle') {
-                    <p class="bp-caption text-secondary mt-1">Optionally enter the fixed price for the Bundle — if you leave it empty, we'll calculate it.</p>
+                    <p class="bp-caption text-secondary mt-1">Set the bundle's fixed price on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab — or leave it to the parts total.</p>
                   } @else if (optionsTabActive()) {
                     <p class="bp-caption text-secondary mt-1">Set this up on the <strong class="text-text">{{ pricingTabLabel() }}</strong> tab.</p>
                   }
                   <!-- Static-width price fields (Liam 2026-12-08): the wider uniform column means the
                        cost/unit/specify fields no longer need a stretchy fractional grid — fixed widths
-                       read cleaner and just wrap when the viewport is narrow. -->
+                       read cleaner and just wrap when the viewport is narrow. Bundle's price + unit move
+                       to the Bundle tab's Fixed Price panel, so they're hidden here (Liam 2026-12-10). -->
+                  @if (soldAs() !== 'bundle') {
                   <div class="mt-2 flex flex-wrap items-end gap-4">
                     <!-- Pricing model (orthogonal to the sell mode): drives whether the base
                          cost shows (uniform) or moves to the tiers/style table (volume/each)
@@ -352,6 +356,7 @@ const WHATS_HOT = "What's Hot";
                       }
                     }
                   </div>
+                  }
                 </div>
                 }
                 }
@@ -419,7 +424,7 @@ const WHATS_HOT = "What's Hot";
                       <lucide-icon name="layers" [size]="14" /> Add from catalogue
                     </button>
                   </div>
-                <app-bundle-part-picker [(open)]="partPickerOpen" [supplierId]="bundleOrgId()" [excludeId]="itemId" (picked)="onPickChild(addons, selectedAddon, $event)" />
+                <app-bundle-part-picker [(open)]="partPickerOpen" [supplierId]="bundleOrgId()" [excludeId]="itemId" [defaultCategoryId]="form().category_id" (picked)="onPickChild(addons, selectedAddon, $event)" />
                 <app-item-children-editor
                   [rows]="addons()"
                   [selectedIndex]="selectedAddon()"
@@ -571,13 +576,15 @@ const WHATS_HOT = "What's Hot";
                     <lucide-icon name="layers" [size]="14" /> Add from catalogue
                   </button>
                 </div>
-                <app-bundle-part-picker [(open)]="partPickerOpen" [supplierId]="bundleOrgId()" [excludeId]="itemId" (picked)="onPickChild(bundleParts, selectedBundlePart, $event, bundleLockDefault())" />
+                <app-bundle-part-picker [(open)]="partPickerOpen" [supplierId]="bundleOrgId()" [excludeId]="itemId" [defaultCategoryId]="form().category_id" (picked)="onPickChild(bundleParts, selectedBundlePart, $event, bundleLockDefault())" />
                 <app-item-children-editor
                   [rows]="bundleParts()"
                   [selectedIndex]="selectedBundlePart()"
                   label="part"
                   presentation="picklist"
                   [showColor]="false"
+                  [showUnit]="soldAs() !== 'bundle'"
+                  [showLock]="soldAs() !== 'bundle'"
                   [showCost]="soldAs() === 'bundle' || soldAs() === 'build'"
                   [estimateEdit]="soldAs() === 'build'"
                   [currencySuffix]="currencySuffix()"
@@ -593,6 +600,15 @@ const WHATS_HOT = "What's Hot";
                   (reorder)="onChildReorder(bundleParts, selectedBundlePart, $event)"
                   (openEstimate)="openChildEstimate($event)"
                   [imagesTpl]="bundlePartImagesTpl" />
+                <!-- Bundle Total — Σ(qty × cost) across the parts (Liam 2026-12-10). A guide to the
+                     bundle's cost; the optional fixed price overrides it. Build shows its total on
+                     the Listing's Cost row already, so this line is bundle-only. -->
+                @if (soldAs() === 'bundle' && bundlePartsTotal() !== null) {
+                  <div class="mt-3 flex items-center justify-between border-t border-hairline pt-3">
+                    <span class="text-sm font-semibold text-text">Total</span>
+                    <span class="text-sm font-semibold tabular-nums text-text">{{ gbp(bundlePartsTotal()!) }}@if (bundleUnitLabel()) {<span class="font-normal text-secondary">&nbsp;{{ bundleUnitLabel() }}</span>}</span>
+                  </div>
+                }
                 <ng-template #bundlePartImagesTpl>
                   @if (selectedBundlePartRow(); as b) {
                     <app-image-gallery
@@ -618,6 +634,44 @@ const WHATS_HOT = "What's Hot";
                     </div>
                   }
                 </ng-template>
+              </div>
+              }
+              @if (tab() === 'options' && soldAs() === 'bundle') {
+              <!-- Fixed Price (Liam 2026-12-10) — the bundle's price lives here, beside the parts it's
+                   built from (moved off the Listing). Leave it empty to let the parts Total stand; the
+                   calculated figure shows as a guide with a one-click "Use" (Option 1 — not auto-filled,
+                   so changing a part's qty/cost never silently rewrites a price you set). -->
+              <div class="bp-qv-spec mt-4">
+                <span class="bp-qv-spec__label"><lucide-icon name="wallet" [size]="13" /> Fixed Price</span>
+                <p class="bp-caption text-secondary mt-1"><strong class="text-text">Enter a price</strong> and the bundle is a fixed set — the quantities lock and the shopper pays this price. <strong class="text-text">Leave it empty</strong> and the shopper can adjust quantities; the price is calculated live from the parts.</p>
+                @if (bundlePartsTotal() !== null && !form().base_price.trim()) {
+                  <div class="mt-2 flex flex-wrap items-center gap-2">
+                    <span class="bp-caption text-secondary">Parts total <strong class="text-text tabular-nums">{{ gbp(bundlePartsTotal()!) }}</strong></span>
+                    @if (editing()) {
+                      <button type="button" class="bp-btn-outline bp-body-small" (click)="useBundleTotal()">
+                        <lucide-icon name="layers-plus" [size]="14" /> Use {{ gbp(bundlePartsTotal()!) }}
+                      </button>
+                    }
+                  </div>
+                }
+                <div class="mt-2 flex flex-wrap items-end gap-4">
+                  <app-edit-field class="w-44" [label]="'Ballpark Cost' + currencySuffix()" type="number" density="page" [editing]="editing()" [value]="form().base_price" (valueChange)="patch({ base_price: $event })" />
+                  <app-edit-field class="w-44" label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="patch({ unit: $event })" />
+                  @switch (form().unit) {
+                    @case ('platter') {
+                      <app-edit-field class="w-44" label="Serves" type="number" density="page" [editing]="editing()" [value]="form().serves" (valueChange)="patch({ serves: $event })" />
+                    }
+                    @case ('time') {
+                      <app-edit-field class="w-44" label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="editing()" [value]="form().time_unit" (valueChange)="patch({ time_unit: $event })" />
+                    }
+                    @case ('size') {
+                      <app-edit-field class="w-44" label="Size" type="select" density="page" [options]="sizeOptions()" [editing]="editing()" [value]="form().size" (valueChange)="patch({ size: $event })" />
+                    }
+                    @case ('capacity') {
+                      <app-edit-field class="w-52" label="Max capacity (guests)" type="number" density="page" [editing]="editing()" [value]="form().capacity" (valueChange)="patch({ capacity: $event })" />
+                    }
+                  }
+                </div>
               </div>
               }
               @if (tab() === 'options' && (soldAs() === 'spaces' || spaces().length > 0)) {
@@ -1103,6 +1157,19 @@ export class ItemEditComponent {
     if (!comps.length) return null;
     return estimateTotal(comps.map((c) => ({ cost: c.base_price, qty: c.quantity, unit: c.unit })));
   });
+  /** The bundle's rolled-up cost — Σ(qty × cost) across its parts, shown as a Total under the parts
+   *  grid (Liam 2026-12-10). The optional fixed price (flat_total) still overrides this on save;
+   *  this is the "if you leave it empty, we'll calculate it" number made visible. */
+  protected readonly bundlePartsTotal = computed<number | null>(() => {
+    const parts = this.bundleParts();
+    if (!parts.length) return null;
+    return estimateTotal(parts.map((p) => ({ cost: Number(p.cost) || 0, qty: Number(p.qty) || 1, unit: p.unit ?? '' })));
+  });
+  /** The bundle's own unit as a "per week" suffix (from the Fixed Price panel) — shown beside the
+   *  parts Total so the number carries its unit. A bundle has ONE unit; parts are just quantities,
+   *  so the per-part unit column is dropped (Liam 2026-12-10). '' for the default 'each'. */
+  protected readonly bundleUnitLabel = computed<string>(() => unitLabelFor(this.form().unit, this.form().time_unit));
+
   /** Close the build-up panel and refresh the inline estimate total. */
   protected closeEstimate(): void { this.customizeOpen.set(false); this.itemEstimateLive.set(null); this.estimateReload.update((v) => v + 1); }
 
@@ -1115,6 +1182,12 @@ export class ItemEditComponent {
    *  patch() debounce-saves it like any field edit. */
   protected useEstimate(): void {
     const t = this.estimateTotal();
+    if (t != null) this.patch({ base_price: String(Math.round(t * 100) / 100) });
+  }
+  /** Copy the bundle's parts Total into the fixed Ballpark Cost — a one-shot (NOT a live link), so a
+   *  later qty/cost change never silently rewrites the price the supplier set (Liam 2026-12-10). */
+  protected useBundleTotal(): void {
+    const t = this.bundlePartsTotal();
     if (t != null) this.patch({ base_price: String(Math.round(t * 100) / 100) });
   }
 

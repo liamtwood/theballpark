@@ -2,6 +2,33 @@
   "dev": [],
   "preview": [
     {
+      "version": "v0.14.2",
+      "name": "Bundle pricing simplified",
+      "build": "v2.1315",
+      "date": "2026-12-10",
+      "datetime": "2026-12-10",
+      "env": "preview",
+      "notes": [
+        {
+          "area": "Store",
+          "items": [
+            {
+              "ref": "pV2-STORE-ADDONS-02",
+              "type": "improvement",
+              "feature": "The bundle's cost is the lock",
+              "text": "Give a bundle a fixed price and its parts lock to set quantities — the shopper pays that one price. Leave the price empty and the shopper can adjust part quantities, with the total calculated live from the parts. The old per-part lock toggle is gone."
+            },
+            {
+              "ref": "pV2-STORE-ADDONS-02",
+              "type": "improvement",
+              "feature": "Weeks selector on live-priced bundles",
+              "text": "A time-based bundle with no fixed price now keeps its duration (weeks) selector, and the parts total scales with the weeks chosen."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "v0.14.1",
       "name": "Store editor & catalogue polish",
       "build": "v2.1314",

@@ -4,6 +4,6 @@ export const environment = {
   // Set by the release runbook (pV2-RELEASE-SEQUENCE-01) at each promote.
   release: 'v0.14.0',
   build: 'v2.1313',
-  versionChip: 'Preview v0.14.1',
+  versionChip: 'Preview v0.14.2',
   turnstileSiteKey: '0x4AAAAAADdwdzIjm6NbpAXD',
 };
