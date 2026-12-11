@@ -51,6 +51,10 @@ export interface OrgProfile {
   termsPdfUrl: string | null;
   /** pV2-BUILDUP-04 — agency company number (SOW Supplier line). */
   companyNumber: string | null;
+  /** pV2-STORE-HIRE-UNIT-01 — supplier's standard hire window (days). Drives the
+   *  subtitle on standard-hire items (time_unit = 'standard'). Either/both nullable. */
+  standardHireMinDays: number | null;
+  standardHireMaxDays: number | null;
 }
 
 export type OrgProfileUpdate = Partial<

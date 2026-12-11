@@ -35,6 +35,10 @@ export interface ProfileForm {
   currency: string;
   /** pV2-SOCIAL-LINKS-01 — social URLs keyed by platform (blank = unset). */
   social: SocialLinks;
+  /** pV2-STORE-HIRE-UNIT-01 — supplier's standard hire window (days, blank = unset).
+   *  Shown on standard-hire items (time_unit = 'standard'); edited in the T&C card. */
+  hireMinDays: string;
+  hireMaxDays: string;
 }
 
 /** pV2-STORE-01 — the Profile org-editing state machine, extracted from
@@ -129,7 +133,7 @@ export class ProfileEditService {
    *  edit-mode toggle, no toast — the pill is the confirmation (the standard).
    *  Per-section payloads (audit 02-F-2): each PUT carries only its own fields,
    *  so saving one never writes possibly-stale values from another. */
-  async saveSection(section: 'about' | 'org' | 'fin' | 'social'): Promise<void> {
+  async saveSection(section: 'about' | 'org' | 'fin' | 'social' | 'hire'): Promise<void> {
     if (!this.canEdit()) return;
     this.saveState.set('saving');
     const f = this.form();
@@ -138,6 +142,14 @@ export class ProfileEditService {
         ? { description: f.description.trim() }
         : section === 'social'
         ? { socialLinks: cleanSocialLinks(f.social) }
+        : section === 'hire'
+        ? {
+            // pV2-STORE-HIRE-UNIT-01 — blank clears; otherwise an integer day count.
+            // Coerce via String() first: a type="number" input binds ngModel as a number,
+            // so .trim() on the raw value would throw (Liam 2026-12-10).
+            standardHireMinDays: String(f.hireMinDays ?? '').trim() === '' ? null : Number(f.hireMinDays),
+            standardHireMaxDays: String(f.hireMaxDays ?? '').trim() === '' ? null : Number(f.hireMaxDays),
+          }
         : section === 'org'
         ? {
             name: f.name,
@@ -317,5 +329,7 @@ export function toForm(org: OrgProfile | null): ProfileForm {
     contingency: String(org?.defaultContingencyPct ?? 5),
     currency: org?.defaultCurrency ?? 'GBP',
     social: { ...(org?.socialLinks ?? {}) },
+    hireMinDays: org?.standardHireMinDays != null ? String(org.standardHireMinDays) : '',
+    hireMaxDays: org?.standardHireMaxDays != null ? String(org.standardHireMaxDays) : '',
   };
 }

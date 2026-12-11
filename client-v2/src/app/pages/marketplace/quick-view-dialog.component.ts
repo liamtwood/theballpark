@@ -15,7 +15,7 @@ import { ItemAttributeCardsComponent } from '../../shared/catalogue/item-attribu
 import { ItemVariantPickerComponent } from '../../shared/catalogue/item-variant-picker.component';
 import { AddonMultipickerComponent, AddedAddon } from '../../shared/catalogue/addon-multipicker.component';
 import { CollectionStripComponent, Strip } from '../../shared/catalogue/collection-strip.component';
-import { allVariantImages, variantMatrixFor, childrenOfType, unitLabelFor } from '../../shared/catalogue/variants.util';
+import { allVariantImages, variantMatrixFor, childrenOfType, unitLabelFor, hirePeriodLabel } from '../../shared/catalogue/variants.util';
 import { tierUnitPrice } from '@ballpark/line-pricing';
 import { SupplierProfilePaneComponent } from './supplier-profile-pane.component';
 
@@ -246,6 +246,7 @@ type Pane = 'item' | 'supplier';
                                              [initial]="initialExtras()"
                                              [parentLine]="parentCartLine()" [parentQty]="qty()" (parentQtyChange)="qty.set($event)"
                                              [parentIsTime]="isTimeItem()" [parentPeriods]="periods()" [parentPeriodsLabel]="periodsLabel()" (parentPeriodsChange)="periods.set($event)"
+                                             [parentHireLabel]="hireWindowLabel()"
                                              [installCost]="it.installCost ?? null" [installUnit]="it.installUnit ?? null" [installOn]="installOptIn()"
                                              (imageChange)="onVariantImage($event)" />
                     }
@@ -513,6 +514,11 @@ export class QuickViewDialogComponent {
   /** The price-line unit suffix — the SAME shared helper variants/add-ons use ("per week",
    *  "(Max 300)", …), so the item and its options read identically (Liam 2026-11-25). */
   protected priceUnitLabel(it: CatalogueItem): string {
+    // pV2-STORE-HIRE-UNIT-01 — standard hire reads the supplier's window ("For 5 days"),
+    // falling back to "per hire" when no window is set, never a "per …" rate.
+    if (it.unit === 'time' && it.timeUnit === 'standard') {
+      return hirePeriodLabel(it.supplierHireMinDays, it.supplierHireMaxDays) || 'per hire';
+    }
     const cap = (it.attributes as Record<string, unknown> | null)?.['capacity'];
     return unitLabelFor(it.unit, it.timeUnit, it.serves, typeof cap === 'number' ? cap : null);
   }
@@ -935,8 +941,21 @@ export class QuickViewDialogComponent {
    *  cart row agree on whether it's time. */
   protected readonly resolvedUnit = computed<string | null>(() =>
     this.displayItem()?.unit ?? this.variantChildren().find((v) => v.unit)?.unit ?? null);
-  /** Whether the item on show is time-priced (needs the duration control). */
-  protected readonly isTimeItem = computed(() => this.resolvedUnit() === 'time');
+  /** The resolved time granularity (item's, else the first child's). */
+  protected readonly resolvedTimeUnit = computed<string | null>(() =>
+    this.displayItem()?.timeUnit ?? this.variantChildren().find((v) => v.timeUnit)?.timeUnit ?? null);
+  /** pV2-STORE-HIRE-UNIT-01 — a standard-hire item (time + time_unit = 'standard') is
+   *  priced FLAT (the hire), so it is NOT a duration item: no weeks stepper, no ×periods. */
+  protected readonly isStandardHire = computed(() => this.resolvedUnit() === 'time' && this.resolvedTimeUnit() === 'standard');
+  /** Whether the item on show is time-priced AND per-period (needs the duration control).
+   *  Standard hire is time-unit but flat, so it's excluded. */
+  protected readonly isTimeItem = computed(() => this.resolvedUnit() === 'time' && !this.isStandardHire());
+  /** The supplier's hire-window label for a standard-hire item ("For 5 days", "1 to 3
+   *  days"); '' when not standard hire or no window set. */
+  protected readonly hireWindowLabel = computed(() =>
+    // The supplier window lives on the ROOT item (CatalogueItem), not a selected variant
+    // child — so read item(), which always carries it (Liam 2026-12-10).
+    this.isStandardHire() ? hirePeriodLabel(this.item()?.supplierHireMinDays, this.item()?.supplierHireMaxDays) : '');
   /** The duration unit, pluralised off the current duration ("Weeks" / "Days"). */
   protected readonly periodsLabel = computed(() => {
     const tu = (this.displayItem()?.timeUnit || this.variantChildren().find((v) => v.timeUnit)?.timeUnit || 'period').replace(/_/g, ' ');

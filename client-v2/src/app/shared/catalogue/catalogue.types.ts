@@ -70,6 +70,11 @@ export interface CatalogueItem {
   supplierName: string;
   /** Supplier's city — the item card's pin row (pV2-CARDS-01, image 2). */
   supplierCity: string | null;
+  /** pV2-STORE-HIRE-UNIT-01 — the supplier's standard hire window (days), from
+   *  supplier_directory. Drives the subtitle on standard-hire items (unit = time,
+   *  time_unit = 'standard'). Either/both nullable. */
+  supplierHireMinDays?: number | null;
+  supplierHireMaxDays?: number | null;
   /** Supplier's logo (supplier_directory.logo_url) — the Quick View header badge.
    *  Optional: only the marketplace list projection carries it. */
   supplierLogoUrl?: string | null;

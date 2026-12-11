@@ -2,6 +2,33 @@
   "dev": [],
   "preview": [
     {
+      "version": "v0.14.3",
+      "name": "Standard hire pricing",
+      "build": "v2.1316",
+      "date": "2026-12-10",
+      "datetime": "2026-12-10",
+      "env": "preview",
+      "notes": [
+        {
+          "area": "Store",
+          "items": [
+            {
+              "ref": "pV2-STORE-HIRE-UNIT-01",
+              "type": "feature",
+              "feature": "Standard hire pricing for rentals",
+              "text": "Rental items can now be priced as a flat 'Standard hire' instead of per day/week. Set your standard hire period (e.g. 1–3 days) once under Profile → Terms & Conditions, and it shows on every hire item — 'Cost £985 · 1 to 3 days' — with no misleading per-day multiplication."
+            },
+            {
+              "ref": "pV2-STORE-HIRE-UNIT-01",
+              "type": "improvement",
+              "feature": "Hire window on cards & quick view",
+              "text": "Hire items read their supplier's standard window on the card and in the quick view; where none is set they read 'per hire'. The weeks selector no longer appears for a flat standard hire."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "v0.14.2",
       "name": "Bundle pricing simplified",
       "build": "v2.1315",

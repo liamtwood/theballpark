@@ -80,7 +80,7 @@ export interface AddedAddon {
                   <span class="bp-addon-pick__qtyunit">{{ parentPeriodsLabel() }}</span>
                 } @else {
                   <app-qty-input class="bp-addon-pick__qty" [value]="parentQty()" [label]="p.name" (qtyCommit)="parentQty.set($event)" />
-                  <span class="bp-addon-pick__qtyunit">{{ qtyUnit(p) }}</span>
+                  <span class="bp-addon-pick__qtyunit">{{ parentQtyUnit(p) }}</span>
                 }
                 <span class="bp-addon-pick__price text-accent">{{ parentCartSubtotal() | currency: 'GBP' : 'symbol' : '1.0-0' }}</span>
                 <span class="bp-addon-pick__rm-spacer"></span>
@@ -223,7 +223,9 @@ export interface AddedAddon {
       .bp-addon-pick__qty { flex: none; }
       /* Locked part: the authored qty shown as plain text, aligned where the stepper sits. */
       .bp-addon-pick__qtyfixed { text-align: center; min-width: 3rem; font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--color-text); }
-      .bp-addon-pick__qtyunit { flex: none; width: 3.25rem; font-size: var(--text-sm); color: var(--color-text-secondary); }
+      /* Wide enough for a hire window ("1 to 3 days") on one line; smaller + nowrap so it
+         never wraps to two rows (Liam 2026-12-10). */
+      .bp-addon-pick__qtyunit { flex: none; width: 4.75rem; font-size: var(--text-xs, 0.72rem); line-height: 1.2; white-space: nowrap; color: var(--color-text-secondary); }
       .bp-addon-pick__price { width: 5.5rem; flex: none; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
       /* Per-line extra totals read lighter than the headline Total (Liam 2026-12-03). */
       .bp-addon-pick__price--item { font-weight: 400; }
@@ -263,6 +265,10 @@ export class AddonMultipickerComponent {
   readonly parentIsTime = input<boolean>(false);
   readonly parentPeriods = model<number>(1);
   readonly parentPeriodsLabel = input<string>('');
+  /** pV2-STORE-HIRE-UNIT-01 — the supplier's hire-window label ("For 5 days", "1 to 3
+   *  days") for a STANDARD-HIRE parent. Replaces the qty-unit word on the parent row;
+   *  '' when the parent isn't a standard hire. The parent is flat (parentIsTime false). */
+  readonly parentHireLabel = input<string>('');
   /** Optional-services install (Liam 2026-11-30): the parent item's install fee + basis, and
    *  whether the buyer opted in. When on, the cart shows a live install ROW. */
   readonly installCost = input<number | null>(null);
@@ -429,9 +435,20 @@ export class AddonMultipickerComponent {
   /** The count-unit shown after the qty for a time-based line ("3 Weeks"); '' otherwise. */
   protected qtyUnit(a: { unit?: string | null; timeUnit?: string | null }): string {
     if (a?.unit !== 'time' || !a?.timeUnit) return '';
+    // pV2-STORE-HIRE-UNIT-01 — 'standard' is a flat hire, not a countable period: its
+    // window shows via parentHireLabel, so no "Standards" count word here (Liam 2026-12-10).
+    if (a.timeUnit === 'standard') return '';
     const w = String(a.timeUnit).replace(/_/g, ' ');
     const plural = /s$/i.test(w) ? w : w + 's';
     return plural.charAt(0).toUpperCase() + plural.slice(1);
+  }
+  /** The parent row's unit word: a standard hire shows its window ("1 to 3 days"), or
+   *  "hire"/"hires" when the supplier set none; every other unit uses qtyUnit. */
+  protected parentQtyUnit(a: { unit?: string | null; timeUnit?: string | null }): string {
+    if (a?.unit === 'time' && a?.timeUnit === 'standard') {
+      return this.parentHireLabel() || (this.parentQty() === 1 ? 'hire' : 'hires');
+    }
+    return this.qtyUnit(a);
   }
   /** Dropdown selection for a group — swap the hero to the chosen option's cover (parity with variants). */
   protected onPickGroup(key: string, val: string): void {

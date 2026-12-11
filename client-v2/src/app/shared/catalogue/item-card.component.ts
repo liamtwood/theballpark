@@ -5,7 +5,7 @@ import { firstValueFrom, Observable } from 'rxjs';
 import { LucideAngularModule } from 'lucide-angular';
 import { TooltipModule } from 'primeng/tooltip';
 import { CatalogueItem, sizedImage } from './catalogue.types';
-import { variantMatrixFor, childrenOfType, unitLabelFor, VariantChild } from './variants.util';
+import { variantMatrixFor, childrenOfType, unitLabelFor, hirePeriodLabel, VariantChild } from './variants.util';
 import { itemEditLink } from './item-edit-link';
 import { StatusPillComponent } from '../status-pill/status-pill.component';
 import { StoreItemService } from '../../core/store/store-item.service';
@@ -395,6 +395,14 @@ export class ItemCardComponent {
     // (platter, serves 50) price reads "per guest" off the parent's stale base unit
     // (Liam 2026-11-26, "notice the per guest on the parent").
     const child = this.fromChild();
+    const unit = child ? child.unit : it.unit;
+    const timeUnit = child ? child.timeUnit : it.timeUnit;
+    // pV2-STORE-HIRE-UNIT-01 — a standard-hire item (time_unit = 'standard') reads the
+    // supplier's hire WINDOW ("For 5 days", "1 to 3 days") instead of a "per …" rate; the
+    // price is the hire, not a per-day/week figure (Liam 2026-12-10).
+    if (unit === 'time' && timeUnit === 'standard') {
+      return hirePeriodLabel(it.supplierHireMinDays, it.supplierHireMaxDays);
+    }
     if (child) {
       const cCap = child.attributes?.capacity;
       return unitLabelFor(child.unit, child.timeUnit, child.serves, typeof cCap === 'number' ? cCap : null);
@@ -405,7 +413,17 @@ export class ItemCardComponent {
   /** The unit line under Cost, ALWAYS shown for card consistency — the shared helper returns
    *  '' for the default 'each' unit (deliberately, so other surfaces stay clean), so fall back
    *  to "each" here so every card has the two-line price block (Liam 2026-12-07). */
-  protected readonly unitSuffixDisplay = computed(() => this.unitSuffix() || 'each');
+  protected readonly unitSuffixDisplay = computed(() => {
+    const s = this.unitSuffix();
+    if (s) return s;
+    // pV2-STORE-HIRE-UNIT-01 — a standard-hire item whose supplier set no window
+    // coalesces to "per hire", never "each" (Liam 2026-12-10, "each → else/nvl").
+    const it = this.item();
+    const child = this.fromChild();
+    const unit = child ? child.unit : it.unit;
+    const timeUnit = child ? child.timeUnit : it.timeUnit;
+    return (unit === 'time' && timeUnit === 'standard') ? 'per hire' : 'each';
+  });
   /** pV2-STORE-VARIANT-CHILDREN-01 — the item's own GROUP LABEL (packages_meta.label,
    *  e.g. "Space" / "Colour"), defaulting to "Package". Drives the drill button + back
    *  bar so the wording matches how the supplier named the group. Pluralised for display

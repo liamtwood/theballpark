@@ -583,6 +583,10 @@ router.get('/items', async (req, res, next) => {
               -- via the address_locality definer (city/country only).
               i.org_id AS supplier_id, o.name AS supplier_name, o.city AS supplier_city,
               o.logo_url AS supplier_logo_url,
+              -- pV2-STORE-HIRE-UNIT-01 — supplier's standard hire window (days), for
+              -- the subtitle on standard-hire items (time_unit = 'standard').
+              o.standard_hire_min_days AS supplier_hire_min_days,
+              o.standard_hire_max_days AS supplier_hire_max_days,
               c.name AS category_name,
               -- The parent item's name, for a child shown in the quick-view ("Dinner
               -- Drinks (200) — Gold", Liam 2026-11-27). NULL for top-level items.
@@ -657,6 +661,8 @@ router.get('/items', async (req, res, next) => {
       supplierName: row.supplier_name,
       supplierCity: row.supplier_city,
       supplierLogoUrl: row.supplier_logo_url ?? null,
+      supplierHireMinDays: row.supplier_hire_min_days ?? null,
+      supplierHireMaxDays: row.supplier_hire_max_days ?? null,
       categoryName: row.category_name,
       topCategoryId: row.top_category_id ?? null,
       topCategoryName: row.top_category_name ?? null,

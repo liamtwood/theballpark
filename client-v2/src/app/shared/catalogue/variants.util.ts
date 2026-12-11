@@ -40,7 +40,8 @@ export interface VariantValue {
  *  BACKLOGGED — see Backlog.md "Unit-suffix standardisation". */
 export function unitLabelFor(unit?: string | null, timeUnit?: string | null, serves?: number | null, capacity?: number | null): string {
   switch (unit) {
-    case 'time':      return timeUnit ? `per ${timeUnit.replace(/_/g, ' ')}` : 'per use';
+    case 'time':      return timeUnit === 'standard' ? '' // standard hire → window label (hirePeriodLabel), not "per …"
+                           : timeUnit ? `per ${timeUnit.replace(/_/g, ' ')}` : 'per use';
     case 'platter':   return serves != null ? `per ${serves} guests` : 'per platter';
     case 'per_guest': return 'per guest';
     case 'each':      return ''; // the default unit — no suffix
@@ -49,6 +50,21 @@ export function unitLabelFor(unit?: string | null, timeUnit?: string | null, ser
     default:          return unit ? `per ${unit.replace(/_/g, ' ')}` : '';
   }
 }
+/** The hire-window subtitle for a standard-hire item (unit = time, time_unit = 'standard'):
+ *  derived from the supplier's orgs.standard_hire_{min,max}_days. REPLACES the "per …"
+ *  suffix on the card. '' when no window is set — fall back to no subtitle (Liam 2026-12-10).
+ *    both, equal → "For 5 days"   ·  both, differ → "1 to 3 days"
+ *    max only   → "Up to 5 days"  ·  min only    → "5 days"  ·  neither → '' */
+export function hirePeriodLabel(minDays?: number | null, maxDays?: number | null): string {
+  const min = minDays != null && minDays > 0 ? Math.floor(minDays) : null;
+  const max = maxDays != null && maxDays > 0 ? Math.floor(maxDays) : null;
+  const d = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
+  if (min != null && max != null) return min === max ? `For ${d(min)}` : `${min} to ${d(max)}`;
+  if (max != null) return `Up to ${d(max)}`;
+  if (min != null) return d(min);
+  return '';
+}
+
 export interface VariantDimension { name: string; values: VariantValue[]; }
 export interface VariantMatrix { dimensions: VariantDimension[]; }
 

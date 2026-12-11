@@ -334,6 +334,18 @@ import { ProfileSocialSectionComponent } from './profile-social-section.componen
                     </div>
                   }
                 </div>
+                <!-- pV2-STORE-HIRE-UNIT-01 — standard hire window (days); drives the
+                     subtitle on items priced as a "Standard hire" (time_unit = standard). -->
+                <div class="mt-5 pt-4 border-t border-black/5">
+                  <span class="bp-eyebrow text-secondary">Standard hire period</span>
+                  <p class="bp-caption mt-1">For rental items priced as a <strong class="text-text">Standard hire</strong>, how many days your quoted price covers — shown on those items. Leave blank if you don't hire.</p>
+                  <div class="mt-3 flex items-center gap-2">
+                    <input class="ed-input" style="width: 8ch; flex: none;" type="number" min="0" inputmode="numeric" placeholder="Min" [disabled]="!store.canEdit()" [ngModel]="store.form().hireMinDays" (ngModelChange)="store.patch({ hireMinDays: $event })" (blur)="store.saveSection('hire')" aria-label="Minimum hire days" />
+                    <span class="bp-body-small text-secondary">to</span>
+                    <input class="ed-input" style="width: 8ch; flex: none;" type="number" min="0" inputmode="numeric" placeholder="Max" [disabled]="!store.canEdit()" [ngModel]="store.form().hireMaxDays" (ngModelChange)="store.patch({ hireMaxDays: $event })" (blur)="store.saveSection('hire')" aria-label="Maximum hire days" />
+                    <span class="bp-body-small text-secondary">days</span>
+                  </div>
+                </div>
               </div>
               }
 

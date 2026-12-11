@@ -9,6 +9,7 @@
 const ORG_PROFILE_SELECT = `SELECT o.id, o.name, o.description, o.website, o.social_links, o.email, o.phone, o.ref_prefix, o.ref_counter,
        o.default_vat_pct, o.default_margin_pct, o.default_contingency_pct, o.default_currency,
        o.logo_url, o.cover_image_url, o.image_display, o.images, o.terms_pdf_url, o.company_number,
+       o.standard_hire_min_days, o.standard_hire_max_days,
        a.line1 AS address, a.line2 AS line2, a.city AS city, a.region AS region,
        a.postcode AS postcode, a.country AS country, a.type AS address_type
   FROM orgs o
@@ -44,6 +45,10 @@ function toProfile(row) {
     images: Array.isArray(row.images) ? row.images : [],
     termsPdfUrl: row.terms_pdf_url ?? null,
     companyNumber: row.company_number ?? null,
+    // pV2-STORE-HIRE-UNIT-01 — supplier's standard hire window (days), shown on
+    // standard-hire items (time_unit = 'standard'). Either/both may be null.
+    standardHireMinDays: row.standard_hire_min_days ?? null,
+    standardHireMaxDays: row.standard_hire_max_days ?? null,
   };
 }
 
@@ -72,6 +77,9 @@ function buildOrgUpdate(p) {
     image_display: p.imageDisplay,
     terms_pdf_url: p.termsPdfUrl,
     company_number: p.companyNumber === '' ? null : p.companyNumber,
+    // pV2-STORE-HIRE-UNIT-01 — '' / null clears; otherwise an integer day count.
+    standard_hire_min_days: p.standardHireMinDays === '' ? null : p.standardHireMinDays,
+    standard_hire_max_days: p.standardHireMaxDays === '' ? null : p.standardHireMaxDays,
   };
   const sets = [];
   const vals = [];

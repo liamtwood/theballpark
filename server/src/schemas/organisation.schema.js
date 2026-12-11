@@ -66,6 +66,10 @@ const OrganisationUpdateSchema = z
     termsPdfUrl: z.string().trim().max(1000).nullable().optional(),
     // pV2-BUILDUP-04 — agency company number (SOW Supplier line).
     companyNumber: z.string().trim().max(40).optional().or(z.literal('')),
+    // pV2-STORE-HIRE-UNIT-01 — supplier standard hire window (days). Nullable to
+    // clear; integer 0–365 otherwise. Either/both may be set.
+    standardHireMinDays: z.coerce.number().int().min(0).max(365).nullable().optional(),
+    standardHireMaxDays: z.coerce.number().int().min(0).max(365).nullable().optional(),
     images: z
       .array(
         z.object({

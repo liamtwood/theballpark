@@ -1581,7 +1581,9 @@ export class ItemEditComponent {
   private readonly CATEGORY_SEED: Record<string, string> = { venue: 'venue' };
   /** Category types that SEED a default UNIT on a fresh item (hire → time, priced per week). */
   private readonly CATEGORY_UNIT: Record<string, { unit: string; timeUnit: string }> = {
-    hire: { unit: 'time', timeUnit: 'week' },
+    // pV2-STORE-HIRE-UNIT-01 — hire items default to a flat "Standard hire" window
+    // (the supplier's standard rental period), not a per-week rate (Liam 2026-12-10).
+    hire: { unit: 'time', timeUnit: 'standard' },
   };
   /** The allowed pill keys for the current category = base + its delta (never empty; an unmapped
    *  category just gets the base). */
