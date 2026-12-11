@@ -10,6 +10,9 @@ import { FavouritesStore } from '../../core/marketplace/favourites.store';
 import { MarketplaceStore } from '../marketplace/marketplace-store';
 import { MarketplaceWorkspaceComponent } from '../marketplace/marketplace-workspace.component';
 import { QuickViewDialogComponent } from '../marketplace/quick-view-dialog.component';
+import { QuickEditDialogComponent } from '../marketplace/quick-edit-dialog.component';
+import { CatalogueItem } from '../../shared/catalogue/catalogue.types';
+import { StoreItemService, StoreItem } from '../../core/store/store-item.service';
 import { CatalogueGridComponent } from '../../shared/catalogue/catalogue-grid.component';
 import { CategoryStripComponent } from '../../shared/catalogue/category-strip.component';
 import { CategoryInfo, SupplierDetail, SupplierSubcategory } from '../../shared/catalogue/catalogue.types';
@@ -44,6 +47,7 @@ const WHATS_HOT = "What's Hot";
     CategoryStripComponent,
     MarketplaceWorkspaceComponent,
     QuickViewDialogComponent,
+    QuickEditDialogComponent,
     StorefrontPanelComponent,
     OrgProfileEditComponent,
     WebsiteImportPanelComponent,
@@ -72,6 +76,12 @@ const WHATS_HOT = "What's Hot";
               <a [routerLink]="['/store/items/new']" [queryParams]="newProductParams()" class="bp-btn-grad">
                 <lucide-icon name="plus" [size]="15" /> Add product
               </a>
+              <!-- pV2-STORE-QUICKEDIT-01 (prototype) — quick-add: mint a draft and open it
+                   straight in the Quick Edit dialog, instead of the full editor page. -->
+              <button type="button" class="bp-btn-outline" aria-label="Quick add product" title="Quick add"
+                      [disabled]="quickAddBusy()" (click)="openQuickAdd()">
+                <lucide-icon name="plus" [size]="15" />
+              </button>
             } @else if (isAgent()) {
               <button
                 type="button"
@@ -249,10 +259,12 @@ const WHATS_HOT = "What's Hot";
                 [selectedForBulk]="selection.ids()"
                 (bulkToggle)="selection.toggle($event)"
                 (bulkToggleAll)="$event ? selection.selectMany(store.items().map(i => i.id)) : selection.clear()"
+                [inlineEdit]="tab() === 'store' && isOwner()"
                 (reclassify)="bulkBar()?.openReclassifyFor($event)"
                 (moreActions)="selectOnly($event)"
                 (entitySelected)="openQuickView($event)"
                 (quickView)="openQuickView($event)"
+                (edit)="openQuickEdit($event)"
                 (favouriteToggled)="favs.toggle('item', $event)"
                 (quoteToggled)="favs.toggleQuoteDraft($event)"
                 (changed)="store.reloadItems()"
@@ -273,9 +285,14 @@ const WHATS_HOT = "What's Hot";
 
       <!-- Item Quick View — a peek (no add-to-project here; buyers add via the
            card + / the global marketplace). -->
+      <!-- The "Quick view" pill → a READ-ONLY peek (editable off). The footer "Edit" pencil
+           still reaches the full editor page (canManage), so standard edit stays one click away
+           (Liam 2026-12-11). Owner inline editing lives in the Quick Edit dialog below. -->
       <app-quick-view-dialog [item]="store.selectedItem()" [showAdd]="false"
         [canManage]="tab() === 'store' && (isOwner() || isPlatformAdmin())"
         (close)="store.selectItem(null)" />
+      <!-- pV2-STORE-QUICKEDIT-01 — the My Shop card's Edit pencil opens this inline editor. -->
+      <app-quick-edit-dialog [item]="editItem()" (close)="editItem.set(null)" />
       <p-toast position="bottom-right" styleClass="bp-toast" />
     } @else if (detail.error()) {
       <div class="bp-page-body"><p class="bp-body-small text-warn">Supplier not found.</p></div>
@@ -302,6 +319,8 @@ export class SupplierDetailComponent {
   });
   /** Shared bulk multi-select (pV2-ITEM-BULK-ACTIONS-01) — the My Shop/Shop grid. */
   protected readonly selection = inject(ItemSelectionStore);
+  /** pV2-STORE-QUICKEDIT-01 — the store write client, for quick-add (create a draft). */
+  private readonly storeItems = inject(StoreItemService);
   /** The shared bulk bar (hosts the single-item reclassify picker too). */
   protected readonly bulkBar = viewChild(BulkActionBarComponent);
   /** Keep the selection ⊆ the loaded rows (filter change clears stale picks). */
@@ -611,6 +630,40 @@ export class SupplierDetailComponent {
    *  Edit → Back reopens the Quick View it came from. No local signal to lose on nav. */
   protected openQuickView(itemId: string): void {
     this.store.selectItem(itemId);
+  }
+
+  /** pV2-STORE-QUICKEDIT-01 — the My Shop card's Edit pencil opens the inline Quick Edit dialog
+   *  on that item (resolved from the loaded grid). Closing clears it; the dialog itself refreshes
+   *  the grid once on close when edits were made. */
+  protected readonly editItem = signal<CatalogueItem | null>(null);
+  protected openQuickEdit(itemId: string): void {
+    this.editItem.set(this.store.items().find((i) => i.id === itemId) ?? null);
+  }
+
+  /** pV2-STORE-QUICKEDIT-01 (prototype) — quick-add: create a blank draft in the drilled
+   *  category (falling back to one the shop already uses), then open it in the Quick Edit dialog
+   *  so the owner fills it in inline. No category to resolve (brand-new shop at the top level) →
+   *  fall back to the full editor page, which has the category picker. */
+  protected readonly quickAddBusy = signal(false);
+  protected openQuickAdd(): void {
+    const sup = this.detail.value();
+    if (!sup || this.quickAddBusy()) return;
+    const cat = this.newProductParams()['category'] || this.store.items()[0]?.categoryId || this.store.categories()[0]?.id;
+    if (!cat) { void this.router.navigate(['/store/items/new'], { queryParams: this.newProductParams() }); return; }
+    this.quickAddBusy.set(true);
+    this.storeItems.create({ name: 'Untitled item', category_id: cat, approval_status: 'draft' }).subscribe({
+      next: (created: StoreItem) => {
+        const catName = this.store.categories().find((c) => c.id === cat)?.name ?? null;
+        this.editItem.set({
+          id: created.id, bpin: created.bpin ?? null, name: created.name || 'Untitled item',
+          description: null, installDescription: null, basePrice: null, unit: null, coverUrl: null,
+          categoryId: cat, categoryName: catName,
+          supplierId: sup.id, supplierName: sup.name, supplierCity: sup.city ?? null,
+          ownedByActiveOrg: true, approvalStatus: 'draft', isActive: false,
+        } as CatalogueItem);
+      },
+      error: () => { /* create failed — leave the grid as-is; a toast lands with the store work */ },
+    }).add(() => this.quickAddBusy.set(false));
   }
 
   /** Drill-down rail: the subcategories of the SELECTED macro, sourced from the

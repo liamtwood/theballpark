@@ -26,10 +26,10 @@ import { LucideAngularModule } from 'lucide-angular';
       (visibleChange)="onVisible($event)"
       appendTo="body"
       position="right"
-      [modal]="true"
+      [modal]="modal()"
       [dismissible]="dismissible()"
       [closeOnEscape]="true"
-      [blockScroll]="true"
+      [blockScroll]="modal()"
       [showCloseIcon]="false"
       styleClass="bp-drawer"
       [style]="{ width: width() }"
@@ -62,6 +62,10 @@ export class DrawerComponent {
   readonly title = input<string>('');
   /** Desktop width (mobile is full-screen via CSS). */
   readonly width = input<string>('520px');
+  /** Modal (own backdrop mask + body scroll-lock + focus trap). Default on. Set false when
+   *  opening the drawer INSIDE another modal (e.g. the quick-view dialog): a second mask there
+   *  can linger invisibly and trap focus/clicks after close (Liam 2026-12-11). */
+  readonly modal = input<boolean>(true);
   /** Backdrop-click + ESC dismiss (default on). */
   readonly dismissible = input<boolean>(true);
   /** Whether to render the footer slot wrapper. */

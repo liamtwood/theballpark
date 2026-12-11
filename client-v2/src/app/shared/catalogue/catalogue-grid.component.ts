@@ -48,10 +48,12 @@ interface GridSection { id: string; name: string | null; icon: string | null; it
                   [showQuickView]="showQuickView()"
                   [adminEditOrgId]="adminEditOrgId()"
                   [quickViewOnly]="quickViewOnly()"
+                  [inlineEdit]="inlineEdit()"
                   (clicked)="entitySelected.emit($event)"
                   (favouriteToggled)="favouriteToggled.emit($event)"
                   (quoteToggled)="quoteToggled.emit($event)"
                   (quickView)="quickView.emit($event)"
+                  (edit)="edit.emit($event)"
                   (changed)="changed.emit()"
                   (moreActions)="moreActions.emit($event)"
                   (build)="build.emit($event)"
@@ -221,6 +223,9 @@ export class CatalogueGridComponent {
   readonly adminEditOrgId = input<string | null>(null);
   /** Browse-only surface (shopfront): a body click always opens the Quick View. */
   readonly quickViewOnly = input<boolean>(false);
+  /** pV2-STORE-QUICKEDIT-01 — My Shop: the owner Edit pencil opens the Quick Edit dialog
+   *  (emits `edit`) instead of routing to the full editor page. Passed to each card. */
+  readonly inlineEdit = input<boolean>(false);
   /** pV2-ITEM-BULK-ACTIONS-01 — management multi-select: render a checkbox per row/
    *  card and emit bulkToggle. Off everywhere except the owner/admin management grid. */
   readonly selectable = input<boolean>(false);
@@ -233,6 +238,8 @@ export class CatalogueGridComponent {
   readonly favouriteToggled = output<string>();
   readonly quoteToggled = output<string>();
   readonly quickView = output<string>();
+  /** Owner clicked Edit on a card where inlineEdit is set — host opens the Quick Edit dialog. */
+  readonly edit = output<string>();
   /** An owner item-card mutated (duplicate/active/trash) — host should refresh. */
   readonly changed = output<void>();
   /** Owner clicked "Build from components" on a card — host opens the buildup. */

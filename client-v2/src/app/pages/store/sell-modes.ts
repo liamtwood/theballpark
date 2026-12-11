@@ -35,6 +35,23 @@ export const SELL_MODES: Record<SellModeCode, SellModeDef> = {
  *  item regardless of category — the supplier picks the one that fits. */
 export const ALL_SELL_MODES: SellModeCode[] = ['single', 'volume', 'tiers', 'sizes', 'ranks', 'colours', 'shapes', 'menu', 'levels', 'spaces', 'bundle', 'build', 'custom'];
 
+/** pV2-STORE-PACKAGES-01 — per-group presentation config (attributes.packages_meta):
+ *  what the group is called, and how the buyer picks. Shared by item-edit AND the extracted
+ *  sell-mode editor (pV2-STORE-SELLMODE-EXTRACT-01). `select:'multi'` is authored for spaces/
+ *  add-ons. */
+export interface PackagesMeta {
+  label: string;                        // group heading + picker dimension name ("Package" / "Space")
+  presentation: 'buttons' | 'picklist'; // buyer sees chips (buttons) or a dropdown (picklist)
+  select: 'one' | 'multi';              // pick one (built) or multipick
+  soldAs: SellModeCode | '';            // the chosen "How is this sold?" mode ('' = derive from state)
+  // How the item/styles are priced — an ORTHOGONAL cost choice, not a sell mode (Liam 2026-12-04):
+  // 'uniform' = one price; 'volume' = quantity-break tiers; 'each' = a price per style. Legacy
+  // items carry soldAs='volume'; the pricing helper folds that into pricing='volume'.
+  pricing?: 'uniform' | 'volume' | 'each';
+  // The Bundle sub-mode flag (Liam 2026-12-07): true = Fixed Price (parts locked/"Included").
+  bundleLock?: boolean;
+}
+
 /** A starter row for a mode — name + an optional default chip colour. */
 export interface SellModeRow { name: string; color?: string; }
 
@@ -44,6 +61,29 @@ export interface SellModeSeed {
   rows: SellModeRow[];
   /** Default unit for seeded rows (spaces → capacity); '' leaves it unset. */
   rowUnit: string;
+}
+
+/** pV2-STORE-SELLMODE-EXTRACT-01 — the current mode: stored (packagesMeta.soldAs), else derived.
+ *  A legacy item with a variants matrix (no stored soldAs, no child rows) → `levels`; packages
+ *  present → `custom`; else `single`. One definition shared by item-edit + the sell-mode editor. */
+export function deriveSoldAs(meta: PackagesMeta, packagesLen: number, variantDims: number): SellModeCode {
+  if (meta.soldAs) return meta.soldAs;
+  if (variantDims > 0) return 'levels';
+  return packagesLen ? 'custom' : 'single';
+}
+
+/** The package-STYLE modes (a chosen style dimension: Colour/Size/Tier/Shape/Menu/Custom). */
+export function usesPackageStyle(soldAs: SellModeCode): boolean {
+  return ['tiers', 'sizes', 'ranks', 'colours', 'shapes', 'menu', 'custom'].includes(soldAs);
+}
+
+/** The effective pricing (an explicit packagesMeta.pricing wins; legacy soldAs='volume' folds;
+ *  else default by shape: a style → per-style 'each', a plain item → 'uniform'). */
+export function derivePricingMode(meta: PackagesMeta, soldAs: SellModeCode): 'uniform' | 'volume' | 'each' {
+  const p = meta.pricing;
+  if (p) return p;
+  if (soldAs === 'volume') return 'volume';
+  return usesPackageStyle(soldAs) ? 'each' : 'uniform';
 }
 
 export function sellModeSeed(code: SellModeCode): SellModeSeed {

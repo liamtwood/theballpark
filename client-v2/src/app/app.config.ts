@@ -138,6 +138,8 @@ import {
   Medal,
   // pV2-STORE-APPROVALS-01 — moderation reject action (red stop sign)
   OctagonX,
+  // pV2-STORE-QUICKEDIT-01 — quick-view inline edit (add-photo, options/volume chips)
+  ImagePlus, Diamond,
 } from 'lucide-angular';
 
 import { routes } from './app.routes';
@@ -250,6 +252,8 @@ export const appConfig: ApplicationConfig = {
         Copy, Eye, EyeOff, EyeClosed, Palette, PanelTop, PanelBottom, AlignLeft, ListTree, Maximize2, Minimize2,
         // pV2-STORE-APPROVALS-01 — moderation reject action (red stop sign)
         OctagonX,
+        // pV2-STORE-QUICKEDIT-01 — quick-view inline edit (add-photo, options/volume chips)
+        ImagePlus, Diamond,
       })
     ),
     // Load /runtime-config.json BEFORE the app renders, so no feature ever sees

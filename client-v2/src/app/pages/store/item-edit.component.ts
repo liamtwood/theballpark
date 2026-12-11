@@ -28,16 +28,19 @@ import { ItemChildrenEditorComponent, ChildRow } from './item-children-editor.co
 import { DescribeGroupsComponent, GROUP_DEF, GroupMap } from './describe-groups.component';
 import { ImagePickerComponent } from '../../shared/image-picker/image-picker.component';
 import { DrawerComponent } from '../../shared/drawer/drawer.component';
+import { VolumeTiersEditorComponent, VolumeTier } from '../../shared/catalogue/volume-tiers-editor.component';
 import { ItemEditActionsComponent } from './item-edit-actions.component';
 import { CollectionsPickerComponent } from './collections-picker.component';
 import { BundlePartPickerComponent, BundlePartPick } from './bundle-part-picker.component';
 import { ItemVariantsEditorComponent } from './item-variants-editor.component';
+import { SellModeEditorComponent } from './sell-mode-editor.component';
 import { ItemVariantPickerComponent } from '../../shared/catalogue/item-variant-picker.component';
 import { CustomizeDialogComponent } from '../projects/customize-dialog.component';
 import { estimateTotal } from '../projects/estimate-total.util';
 import { DecimalPipe } from '@angular/common';
 import { VariantMatrix, normalizeVariants, unitLabelFor, variantMatrixFor } from '../../shared/catalogue/variants.util';
-import { SellModeCode, ALL_SELL_MODES, sellModeSeed } from './sell-modes';
+import { SellModeCode, ALL_SELL_MODES, PackagesMeta, deriveSoldAs, usesPackageStyle as usesPkgStyle, derivePricingMode } from './sell-modes';
+import { blankChildRow as makeBlankChildRow, addChildRow, removeChildRow, patchChildRow, patchChildGroupsRow, reorderChildRows, patchChildImagesRow, variantRowToChildRow, childRowsToPayload } from './child-rows.util';
 
 interface ItemForm {
   name: string;
@@ -63,26 +66,6 @@ interface ItemForm {
  *  pV2-STORE-VARIANT-CHILDREN-01. The editor UI lives in ItemChildrenEditorComponent. */
 type PackageRow = ChildRow;
 
-/** pV2-STORE-PACKAGES-01 — per-group presentation config (attributes.packages_meta):
- *  what the group is called, and how the buyer picks. `select:'multi'` (multipick) is
- *  authored now but its multi-line cart behaviour lands with the add-ons step. */
-interface PackagesMeta {
-  label: string;                       // group heading + picker dimension name ("Package" / "Space")
-  presentation: 'buttons' | 'picklist'; // buyer sees chips (buttons) or a dropdown (picklist)
-  select: 'one' | 'multi';             // pick one (built) or multipick (behaviour pending)
-  soldAs: SellModeCode | '';           // the chosen "How is this sold?" mode ('' = derive from state)
-  // pV2-STORE-PRICING-MODE-01 (Liam 2026-12-04) — how the item/styles are priced, an ORTHOGONAL
-  // COST choice, not a sell mode: 'uniform' = one price for all styles; 'volume' = quantity-break
-  // tiers (base greys out); 'each' = a price per style (the style grid shows its cost column).
-  // Legacy items carry soldAs='volume'; derivePricing() folds that into pricing='volume'.
-  pricing?: 'uniform' | 'volume' | 'each';
-  // pV2-STORE-BUNDLE-01 (Liam 2026-12-07) — the Bundle sub-mode: true = Fixed Price (one bundle
-  // price, parts locked/"Included"); false = Custom (à la carte — per-part Cost column, total =
-  // sum of parts). Persisted so a reopened Custom bundle keeps its cost column instead of
-  // reverting to Fixed (which would hide the column and zero the total).
-  bundleLock?: boolean;
-}
-
 /** The merchandising tag the shopfront's "What's Hot" menu keys on. */
 const WHATS_HOT = "What's Hot";
 
@@ -97,10 +80,10 @@ const WHATS_HOT = "What's Hot";
   host: { class: 'block' },
   imports: [
     FormsModule, LucideAngularModule, ToastModule, ModalComponent, PageHeroComponent, EditFieldComponent,
-    ImageGalleryComponent, ImagePickerComponent, DrawerComponent,
+    ImageGalleryComponent, ImagePickerComponent, DrawerComponent, VolumeTiersEditorComponent,
     ItemEditActionsComponent, ItemAttributeCardsComponent, SaveStatePillComponent, CollectionsPickerComponent,
     ItemVariantsEditorComponent, ItemVariantPickerComponent, ItemChildrenEditorComponent, DescribeGroupsComponent, CustomizeDialogComponent, DecimalPipe, MdHelpComponent,
-    BundlePartPickerComponent,
+    BundlePartPickerComponent, SellModeEditorComponent,
   ],
   providers: [MessageService],
   template: `
@@ -190,86 +173,30 @@ const WHATS_HOT = "What's Hot";
                 </div>
 
                 @if (editing()) {
-                <!-- pV2-STORE-SELLMODE-UX-01 — "How is this sold?" sits on the Listing, below the
-                     name and above the description (Liam 2026-12-02): five primaries + a
-                     contextual hint; Package fans to its label-templates; Option Levels and
-                     Volume are advanced "Options". The chosen mode names + fills the pricing tab.
-                     Pure presentation over the sell-mode codes. -->
-                <div class="bp-qv-spec">
-                  <div class="flex items-center gap-1.5">
-                    <span class="bp-qv-spec__label"><lucide-icon name="sparkles" [size]="13" /> How is this sold?</span>
-                    <button type="button" class="bp-sellinfo-btn" (click)="sellHelpOpen.set(!sellHelpOpen())" [attr.aria-expanded]="sellHelpOpen()" aria-label="What do these mean?">
-                      <lucide-icon name="info" [size]="14" />
-                    </button>
-                  </div>
-                  @if (sellHelpOpen()) {
-                    <dl class="bp-sellhelp">
-                      @for (p of visiblePrimaries(); track p.key) { <dt>{{ p.label }}</dt><dd>{{ p.hint }}</dd> }
-                    </dl>
-                  }
-                  <div class="bp-sellpills mt-2">
-                    @for (p of visiblePrimaries(); track p.key) {
-                      <button type="button" class="bp-sellpill" [class.bp-sellpill--on]="activePrimary() === p.key" (click)="selectPrimary(p)">
-                        {{ p.label }}@if (p.subs?.length) { <lucide-icon class="bp-sellpill__caret" name="chevron-down" [size]="13" /> }
-                      </button>
-                    }
-                  </div>
-                  @if (sellHint()) { <p class="bp-sellhint">{{ sellHint() }}</p> }
-                  @if (activeSubs().length) {
-                    <div class="text-sm font-semibold text-text mt-3 mb-1.5">{{ subLead() }}</div>
-                    <div class="bp-sellsub">
-                      @for (s of activeSubs(); track s.label) {
-                        <button type="button" class="bp-sellpill bp-sellpill--sub" [class.bp-sellpill--on]="subActive(s)" (click)="selectSub(s)">{{ s.label }}</button>
-                      }
-                    </div>
-                    @if (activeSubHint()) { <p class="bp-sellhint bp-sellhint--sub">{{ activeSubHint() }}</p> }
-                  }
-                  <!-- pV2-STORE-SELLMODE-UX-01 — Package styles show their seeded options as
-                       removable pills (prune with ✕). No Configure button — the tab bar + the COST
-                       note ("Set a price for each … on the … tab") point to the pricing tab
-                       (Liam 2026-12-04). -->
-                  @if (activePrimary() === 'package') {
-                    <div class="text-sm font-semibold text-text mt-3 mb-1.5">{{ styleTitle() }}</div>
-                    <div class="bp-optpills">
-                      @for (p of packages(); track $index) {
-                        @if (p.name.trim()) {
-                          <span class="bp-optpill" style="cursor: pointer;" role="button" tabindex="0"
-                                [attr.aria-label]="'Edit ' + p.name" [title]="'Edit ' + p.name"
-                                (click)="openPackageEditor($index)" (keydown.enter)="openPackageEditor($index)">
-                            @if (p.color) { <span class="bp-optpill__sw" [style.background]="p.color"></span> }
-                            {{ p.name }}
-                            <button type="button" class="bp-optpill__x" (click)="$event.stopPropagation(); removeChild(packages, selectedPackage, $index)" [attr.aria-label]="'Remove ' + p.name"><lucide-icon name="x" [size]="12" /></button>
-                          </span>
-                        }
-                      }
-                    </div>
-                    <!-- Drawer-only editor (Liam 2026-12-10): clicking a pill above opens the SAME
-                         per-package edit drawer IN PLACE on the Listing (body-appended overlay), so
-                         there's no jump to the Options tab. Same bindings as the Options-tab editor;
-                         only one is ever in the DOM (the tabs are mutually exclusive). -->
-                    <app-item-children-editor
-                      [drawerOnly]="true"
-                      [rows]="packages()"
-                      [selectedIndex]="selectedPackage()"
-                      label="package"
-                      [presentation]="packagesMeta().presentation"
-                      [showColor]="true"
-                      [showCost]="pricingMode() === 'each'"
-                      [currencySuffix]="currencySuffix()"
-                      [unitOptions]="unitOptions()"
-                      [timeUnitOptions]="timeUnitOptions()"
-                      [sizeOptions]="sizeOptions()"
-                      (selectRow)="selectedPackage.set($event)"
-                      (add)="addChild(packages, selectedPackage, soldAs() === 'spaces' ? 'capacity' : (form().unit || ''))"
-                      (remove)="removeChild(packages, selectedPackage, $event)"
-                      (patchRow)="patchChild(packages, selectedPackage(), $event.key, $event.value)"
-                      (patchAt)="patchChild(packages, $event.index, $event.key, $event.value)"
-                      (patchGroups)="patchChildGroups(packages, selectedPackage(), $event)"
-                      (reorder)="onChildReorder(packages, selectedPackage, $event)"
-                      [(drawerOpen)]="packageDrawerOpen"
-                      [imagesTpl]="packageImagesTpl" />
-                  }
-                </div>
+                <!-- pV2-STORE-SELLMODE-EXTRACT-01 — the "How is this sold?" selector is now the
+                     shared app-sell-mode-editor (also mounted in the marketplace quick-view). The
+                     host owns the state via two-way models, so this page's save/load is unchanged;
+                     the component seeds the mode/unit from the category on a fresh item (isNew). -->
+                <app-sell-mode-editor
+                  [editing]="editing()"
+                  [categoryName]="topCategoryName()"
+                  [currencySuffix]="currencySuffix()"
+                  [unitOptions]="unitOptions()"
+                  [timeUnitOptions]="timeUnitOptions()"
+                  [sizeOptions]="sizeOptions()"
+                  [variantDims]="variantsState()?.dimensions?.length ?? 0"
+                  [isNew]="!isEdit && !createdId()"
+                  [imagesTpl]="packageImagesTpl"
+                  [(packagesMeta)]="packagesMeta"
+                  [(packages)]="packages"
+                  [(selectedPackage)]="selectedPackage"
+                  [(bundleParts)]="bundleParts"
+                  [(addonsMeta)]="addonsMeta"
+                  [(bundleLockDefault)]="bundleLockDefault"
+                  [(packageDrawerOpen)]="packageDrawerOpen"
+                  [unit]="form().unit" (unitChange)="patch({ unit: $event })"
+                  [timeUnit]="form().time_unit" (timeUnitChange)="patch({ time_unit: $event })"
+                  (changed)="scheduleSave()" />
 
                 <!-- COST — sits directly under "How is this sold?" inside the primary card
                      (Liam 2026-12-03). Child-priced (Package/Venue) + Volume show a note; the
@@ -541,22 +468,7 @@ const WHATS_HOT = "What's Hot";
                 <div class="bp-qv-spec">
                   <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing</span>
                   <p class="bp-caption text-secondary mt-1">A tier per quantity band — Min to Max quantity and the unit price at that band. Leave Max blank for "and above".</p>
-                  <div class="mt-3 flex flex-col gap-2">
-                    <div class="grid grid-cols-[1fr_1fr_1fr_28px] gap-2">
-                      <span class="bp-caption text-muted">Min qty</span>
-                      <span class="bp-caption text-muted">Max qty</span>
-                      <span class="bp-caption text-muted">Unit price{{ currencySuffix() }}</span><span></span>
-                    </div>
-                    @for (t of priceTiers(); track $index) {
-                      <div class="grid grid-cols-[1fr_1fr_1fr_28px] items-center gap-2">
-                        <input type="number" class="bp-input-field" placeholder="1" [value]="t.min" (input)="patchTier($index, 'min', $any($event.target).value)" />
-                        <input type="number" class="bp-input-field" placeholder="∞" [value]="t.max" (input)="patchTier($index, 'max', $any($event.target).value)" />
-                        <input type="number" class="bp-input-field" placeholder="0.00" [value]="t.price" (input)="patchTier($index, 'price', $any($event.target).value)" />
-                        <button type="button" class="text-muted hover:text-text" (click)="removeTier($index)" aria-label="Remove tier"><lucide-icon name="trash-2" [size]="16" /></button>
-                      </div>
-                    }
-                    <button type="button" class="bp-btn-outline bp-body-small self-start" (click)="addTier()"><lucide-icon name="plus" [size]="14" /> Add tier</button>
-                  </div>
+                  <app-volume-tiers-editor [tiers]="priceTiers()" [currencySuffix]="currencySuffix()" (tiersChange)="onTiersChange($event)" />
                 </div>
                 }
               </div>
@@ -1431,51 +1343,14 @@ export class ItemEditComponent {
   protected readonly topCategoryName = computed<string | null>(() =>
     (this.categoriesRes.value() ?? []).find((c) => c.id === this.form().category_id)?.name ?? null,
   );
-  // pV2-STORE-SELLMODE-UX-01 — the compact selector groups the eight codes into FIVE
-  // primaries (Liam 2026-12-02). Package fans out to its three label-templates (which
-  // differ only in seeded option NAMES — sell-modes.ts); Venue = spaces. Volume is an
-  // orthogonal Options pill. A primary applies its default code; the derived helpers
-  // below drive highlight / hint / the "priced per …" note. Pure presentation.
-  protected readonly sellPrimaries: { key: string; label: string; hint: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; hint?: string }[] }[] = [
-    { key: 'single', label: 'Single', hint: 'One offering at one price', code: 'single' },
-    { key: 'package', label: 'Options', hint: 'You can offer any number of options and the shopper must pick 1 option', code: 'tiers',
-      subs: [
-        { code: 'tiers', label: 'Package' },
-        { code: 'sizes', label: 'Size' },
-        { code: 'ranks', label: 'Level' },
-        { code: 'colours', label: 'Colour' },
-        { code: 'shapes', label: 'Shape' },
-        { code: 'menu', label: 'Menu' },
-        { code: 'custom', label: 'Custom' },
-      ] },
-    // pV2-STORE-BUNDLE-01 (Liam 2026-12-08) — Bundle is ALWAYS a fixed-price set: pick several
-    // items, set their quantities, sold together for one price × the parent's unit. The old
-    // Fixed/Custom sub-choice was removed — "Custom" (shopper picks amounts) conflated a curated
-    // set with an à-la-carte picker and never resolved cleanly; à-la-carte is served by adding the
-    // individual items to a project, not a bundle. Parts are always locked (see bundleLockDefault).
-    { key: 'bundle', label: 'Bundle', hint: 'Pick several items and set their quantities — sold together for one fixed price', code: 'bundle' },
-    { key: 'build', label: 'Build', hint: 'Scope a project in phases or objects; cost each one up in its own estimate — the total is their sum', code: 'build' },
-    { key: 'venue', label: 'Venue', hint: 'For venues with rooms or areas to book', code: 'spaces',
-      subs: [
-        // Single Space = one editable price, per day, no table (Liam 2026-12-02) → it's a
-        // 'single' item; the picked-primary tracking keeps the Venue pill highlighted.
-        { code: 'single', label: 'Single Space', unit: 'time', timeUnit: 'day' },
-        { code: 'spaces', label: 'Many Spaces', select: 'multi' },
-      ] },
-    { key: 'levels', label: 'Many Options', hint: 'A base plus nested options — pick each, the price adds up', code: 'levels' },
-  ];
+  // pV2-STORE-SELLMODE-EXTRACT-01 — the sell-mode selector (pills/subs/style chips + its engine)
+  // now lives in app-sell-mode-editor; item-edit keeps topCategoryName (above, feeds the Details
+  // tab + the component's [categoryName]) and the pricing/cost helpers below (used by the Cost
+  // block + Options tabs).
   // pV2-STORE-PRICING-MODE-01 — pricing is an orthogonal COST choice, not a sell mode (Liam 2026-12-04).
-  /** The package-STYLE modes (a chosen style dimension: Colour/Size/Tier/Shape/Menu/Custom). */
-  protected readonly usesPackageStyle = computed(() =>
-    ['tiers', 'sizes', 'ranks', 'colours', 'shapes', 'menu', 'custom'].includes(this.soldAs()));
-  /** The effective pricing: an explicit packagesMeta.pricing wins; a legacy soldAs='volume' folds to
-   *  'volume'; else default by shape (a style → per-style 'each', a plain item → 'uniform'). */
-  protected readonly pricingMode = computed<'uniform' | 'volume' | 'each'>(() => {
-    const p = this.packagesMeta().pricing;
-    if (p) return p;
-    if (this.soldAs() === 'volume') return 'volume';
-    return this.usesPackageStyle() ? 'each' : 'uniform';
-  });
+  /** The package-STYLE modes + the effective pricing — shared derivations (sell-modes.ts). */
+  protected readonly usesPackageStyle = computed(() => usesPkgStyle(this.soldAs()));
+  protected readonly pricingMode = computed<'uniform' | 'volume' | 'each'>(() => derivePricingMode(this.packagesMeta(), this.soldAs()));
   /** Set the pricing from the COST dropdown. Never stores soldAs='volume' (volume is a pricing
    *  value now): a legacy volume item moves to soldAs='single' + the chosen pricing. */
   protected setPricing(mode: string): void {
@@ -1485,12 +1360,6 @@ export class ItemEditComponent {
   }
   /** The Pricing dropdown LABEL: "Cost of Colours / Tiers" for a styled item, else "Pricing" (Liam 2026-12-04). */
   protected readonly pricingLabel = computed(() => this.usesPackageStyle() ? `Cost of ${this.packagesMeta().label || 'Style'}s` : 'Pricing');
-  /** The chips-row title = the picked style, pluralised (Colour → Colours). Follows the group
-   *  label, which selectSub names from the style (Liam 2026-12-04). */
-  protected readonly styleTitle = computed<string>(() => {
-    const l = this.packagesMeta().label || 'Option';
-    return /s$/i.test(l) ? l : l + 's';
-  });
   /** The Pricing dropdown options — labels shortened to fit the control (Liam 2026-12-07):
    *  "All Same" · "Different" · "Volume" (values unchanged — display text only). */
   protected readonly pricingOptions = computed<EditFieldOption[]>(() => {
@@ -1520,212 +1389,6 @@ export class ItemEditComponent {
    *  set each part's quantity and the parts ride along as "Included". Stays a signal (Build also
    *  sets it true) and is stamped onto the parts on add; there is no longer an unlocked/Custom path. */
   protected readonly bundleLockDefault = signal(true);
-  /** The codes each primary can resolve to — used to disambiguate a shared code (e.g. 'single'
-   *  is both the Single primary's One Cost AND Venue's Single Space). */
-  private readonly PRIMARY_CODES: Record<string, SellModeCode[]> = {
-    single: ['single', 'volume'],
-    package: ['tiers', 'sizes', 'ranks', 'colours', 'shapes', 'menu', 'custom'],
-    bundle: ['bundle'],
-    build: ['build'],
-    venue: ['spaces', 'single'],
-    levels: ['levels'],
-  };
-  /** The primary the user last clicked — disambiguates a shared code (Venue > Single Space uses
-   *  'single' too). Transient (not persisted): on an edit reload, a single-price venue derives
-   *  to the Single primary, which is functionally identical (Liam 2026-12-02). */
-  protected readonly pickedPrimary = signal<string | null>(null);
-  /** The primary key for the current mode. Honours the picked primary when its code set still
-   *  matches; otherwise derives (Single/Volume → Single; package styles → package; spaces →
-   *  venue; bundle / levels are their own). */
-  protected readonly activePrimary = computed<string | null>(() => {
-    const s = this.soldAs();
-    const picked = this.pickedPrimary();
-    if (picked && this.PRIMARY_CODES[picked]?.includes(s)) return picked;
-    if (s === 'tiers' || s === 'sizes' || s === 'ranks' || s === 'colours' || s === 'shapes' || s === 'menu' || s === 'custom') return 'package';
-    if (s === 'spaces') return 'venue';
-    if (s === 'single' || s === 'volume') return 'single';
-    return s; // bundle | levels
-  });
-  // pV2-STORE-CATTYPE-01 (prototype — Venue only, Liam 2026-12-09). A category can SEED the
-  // sell mode on a brand-new item and then lock the selector to that type. Gated so it NEVER
-  // reshapes a saved item: the old version re-seeded on EVERY category change (including after
-  // save), which was the odd behaviour. Here the seed fires once — only before the first save
-  // and only while the mode is untouched — and the lock keys off activePrimary() (NOT soldAs,
-  // whose 'single' code is shared with Venue's "Single Space"), so a saved item whose category
-  // is later changed to Venue keeps its real pill visible and is never silently reshaped.
-  /** The selected category's sell "type". Prototype: a name match; becomes a real map later.
-   *  'rent' folds to 'hire' (US/UK synonym). */
-  protected readonly categoryType = computed<string | null>(() => {
-    const n = (this.topCategoryName() ?? '').toLowerCase();
-    if (/\bvenue\b/.test(n)) return 'venue';
-    // Hire BEFORE build so "Structure - Hire" is a hire, not a set-build (Liam 2026-12-10).
-    if (/\bhire\b|\brent\b/.test(n)) return 'hire';
-    if (/\bbuild\b/.test(n)) return 'setbuild';
-    if (/\bcater/.test(n)) return 'catering';
-    return null;
-  });
-  /** The BASELINE sell pills every category starts from (Liam 2026-12-10): Single · Package ·
-   *  Bundle. Build / Venue / Many Options are NOT in the base — a category type must enable them. */
-  private readonly BASE_PRIMARIES = ['single', 'package', 'bundle'];
-  /** Each category type is a DELTA on the base: `replace` stands alone (Venue is Venue only), else
-   *  `add` / `remove` adjust the base (Set Build adds Build; Catering removes Bundle). Hire keeps the
-   *  base pills and only seeds a unit (see CATEGORY_UNIT), so it needs no pill delta. Prototype map —
-   *  grows as we add types (Liam 2026-12-09/10). */
-  private readonly CATEGORY_DELTA: Record<string, { replace?: string[]; add?: string[]; remove?: string[] }> = {
-    venue: { replace: ['venue'] },
-    setbuild: { add: ['build'] },
-    catering: { remove: ['bundle'] },
-  };
-  /** Category types that SEED a default mode on a fresh item (others only filter the pills).
-   *  Hire needs none — Single is already the natural default. */
-  private readonly CATEGORY_SEED: Record<string, string> = { venue: 'venue' };
-  /** Category types that SEED a default UNIT on a fresh item (hire → time, priced per week). */
-  private readonly CATEGORY_UNIT: Record<string, { unit: string; timeUnit: string }> = {
-    // pV2-STORE-HIRE-UNIT-01 — hire items default to a flat "Standard hire" window
-    // (the supplier's standard rental period), not a per-week rate (Liam 2026-12-10).
-    hire: { unit: 'time', timeUnit: 'standard' },
-  };
-  /** The allowed pill keys for the current category = base + its delta (never empty; an unmapped
-   *  category just gets the base). */
-  protected readonly allowedPrimaries = computed<string[]>(() => {
-    const t = this.categoryType();
-    const d = t ? this.CATEGORY_DELTA[t] : undefined;
-    if (d?.replace) return d.replace;
-    let set = [...this.BASE_PRIMARIES];
-    if (d?.add) set.push(...d.add.filter((k) => !set.includes(k)));
-    if (d?.remove) set = set.filter((k) => !d.remove!.includes(k));
-    return set;
-  });
-  /** The sell pills to show — the category's allowed set (base + delta), for BOTH fresh and saved
-   *  items (a saved furniture-hire item should still show the hire set, not everything — Liam
-   *  2026-12-10). The one escape hatch: if the item's current mode is OUTSIDE its category's set
-   *  (e.g. a Build item later recategorised to a hire category), show every pill so it's never
-   *  orphaned. Reshaping is still fresh-only (the alignment effect), so a saved item is never
-   *  silently changed — only ever shown its relevant pills. */
-  protected readonly visiblePrimaries = computed(() => {
-    const allow = this.allowedPrimaries();
-    const active = this.activePrimary();
-    if (active && !allow.includes(active)) return this.sellPrimaries;
-    return this.sellPrimaries.filter((p) => allow.includes(p.key));
-  });
-  /** The category type the mode was last aligned to — so we re-align only when the category
-   *  actually CHANGES, never on every mode tweak (a declined replace-dialog must not re-trigger
-   *  alignment in a loop). Plain field (not a signal): it gates the effect without tracking. */
-  private _lastCatType: string | null | undefined = undefined;
-  /** Align the sell MODE + UNIT to the category, on a fresh, never-saved item only. Fires when the
-   *  category TYPE changes: if the current mode isn't one the new category allows, it lands on the
-   *  category's seed (Venue → Venue) or its first allowed pill (Hire → Single) — so switching
-   *  hire → venue → hire re-hides the pills instead of stranding them. The fresh-only guard means
-   *  a SAVED item is never reshaped (the original category-coupling bug — Liam 2026-12-10). */
-  private readonly _seedFromCategory = effect(() => {
-    if (this.isEdit || this.createdId()) {              // only before the first save
-      this._lastCatType = undefined;                    // reset so a later fresh item re-aligns
-      return;
-    }
-    const t = this.categoryType();
-    // UNIT — independent of mode: seed only while the item still has no unit (so a supplier's own
-    // unit choice is never overwritten).
-    const u = t ? this.CATEGORY_UNIT[t] : null;
-    if (u && !this.form().unit) this.patch({ unit: u.unit, time_unit: u.timeUnit });
-    // MODE — re-align only on an actual category-type change.
-    const changed = t !== this._lastCatType;
-    this._lastCatType = t;
-    if (!changed) return;
-    const allow = this.allowedPrimaries();
-    const active = this.activePrimary();
-    if (active && allow.includes(active)) return;       // already in an allowed mode → nothing to do
-    // Not in an allowed mode → land on the category's seed, else its first allowed pill.
-    const seedKey = (t ? this.CATEGORY_SEED[t] : null) ?? allow[0];
-    const primary = this.sellPrimaries.find((p) => p.key === seedKey);
-    if (primary) this.selectPrimary(primary);
-  });
-  /** The sub-templates of the active primary (Single → One Cost / Volume; Package → its
-   *  label-templates; Bundle → Fixed Price / Custom) — the reveal row. */
-  protected readonly activeSubs = computed(() => {
-    const primary = this.activePrimary();
-    return this.sellPrimaries.find((p) => p.key === primary)?.subs ?? [];
-  });
-  /** The tip for the active SUB (e.g. Fixed Price / Custom), shown below the type pills when they
-   *  pick one (Liam 2026-12-04). Only subs that carry a hint show one. */
-  protected readonly activeSubHint = computed<string>(() => {
-    const active = this.activeSubs().find((s) => this.subActive(s));
-    return active?.hint ?? '';
-  });
-  /** The one-line hint for the current selection. */
-  protected readonly sellHint = computed<string>(() => {
-    if (this.soldAs() === 'volume') return 'One price with quantity-break discounts for larger quantities.';
-    return this.sellPrimaries.find((p) => p.key === this.activePrimary())?.hint ?? '';
-  });
-  /** Pick a primary → remember it (disambiguates shared codes) + apply its first sub (so Venue
-   *  lands on the simple Single Space, Package on Tier, etc.), or its bare code when it has none. */
-  protected selectPrimary(p: { key: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; byUnit?: boolean; forceUnit?: boolean }[] }): void {
-    // Remember the pick up front (so activePrimary resolves shared codes), but REVERT it if the
-    // mode switch is declined — e.g. the "Change how this is sold?" replace-options dialog is
-    // cancelled. Otherwise pickedPrimary strands on a primary whose code the item isn't in, so
-    // activePrimary falls back to deriving the OLD primary and the pill looks dead / snaps back
-    // to Venue (Liam 2026-12-10).
-    const prev = this.pickedPrimary();
-    this.pickedPrimary.set(p.key);
-    // Land on the primary's first sub (Venue → Single Space, Package → Tier), or its bare
-    // code when it has none (Single/Many Options).
-    const first = p.subs?.[0];
-    const applied = first ? this.selectSub(first) : this.applySellMode(p.code);
-    void applied.then((ok) => { if (!ok) this.pickedPrimary.set(prev); });
-  }
-  /** The lead label for the sub-row, by primary. */
-  protected readonly subLead = computed<string>(() => {
-    switch (this.activePrimary()) {
-      case 'package': return 'What options can a customer choose from?';
-      case 'venue': return 'Spaces';
-      case 'bundle': return 'Parts';
-      case 'build': return 'Scope';
-      case 'single': return 'Pricing';
-      default: return '';
-    }
-  });
-  /** Is a sub the active one? Package/Single subs differ by CODE; Venue subs by multi-pick
-   *  (select); Bundle subs by the lock default. */
-  protected subActive(s: { code: SellModeCode; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; byUnit?: boolean }): boolean {
-    if (s.select) return this.soldAs() === s.code && this.packagesMeta().select === s.select;
-    if (s.lock !== undefined) return this.soldAs() === s.code && this.bundleLockDefault() === s.lock;
-    // Unit-discriminated subs (Set Build Sell / Hire): same code, told apart by the unit they set.
-    if (s.byUnit) return this.soldAs() === s.code && this.form().unit === s.unit
-      && (!s.timeUnit || this.form().time_unit === s.timeUnit);
-    return this.soldAs() === s.code;
-  }
-  /** Pick a sub. Switches mode if the code differs, then applies the sub's config — multi-pick
-   *  (Venue) or the lock default (Bundle, re-stamped onto existing parts). */
-  protected selectSub(s: { code: SellModeCode; label?: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; forceUnit?: boolean }): Promise<boolean> {
-    const apply = (): void => {
-      if (s.select) this.patchPackagesMeta({ select: s.select });
-      if (s.lock !== undefined) {
-        this.bundleLockDefault.set(s.lock);
-        this.bundleParts.update((rows) => rows.map((r) => ({ ...r, lock: s.lock! })));
-        this.scheduleSave();
-      }
-      if (s.forceUnit) {
-        // Set Build Sell / Hire exist ONLY to flip the unit, so always re-stamp it (and clear a
-        // stale time_unit when switching to a non-time unit) (Liam 2026-12-07).
-        if (s.unit) this.patch({ unit: s.unit });
-        this.patch({ time_unit: s.timeUnit ?? '' });
-      } else {
-        // Single Space → a per-day unit by default (editable). Only stamps when the item has no
-        // unit yet, so a supplier's own choice isn't overwritten on a re-click.
-        if (s.unit && !this.form().unit) this.patch({ unit: s.unit });
-        if (s.timeUnit && !this.form().time_unit) this.patch({ time_unit: s.timeUnit });
-      }
-      // Picking a package STYLE names the group, so the chips read "Colours" and the Cost dropdown
-      // "Cost of Colours" — not the generic "Packages" (Liam 2026-12-04). Only overwrites a default/
-      // style label, never a custom name the supplier typed. Custom keeps whatever's there.
-      if (this.activePrimary() === 'package' && s.label && s.label !== 'Custom'
-          && ['Package', '', 'Tier', 'Size', 'Colour', 'Shape'].includes(this.packagesMeta().label)) {
-        this.patchPackagesMeta({ label: s.label });
-      }
-    };
-    if (this.soldAs() !== s.code) return this.applySellMode(s.code).then((ok) => { if (ok) apply(); return ok; });
-    apply();
-    return Promise.resolve(true);
-  }
   /** Does the parent carry a price (Single/Volume/Levels/Bundle) or is it child-priced
    *  (Package/Venue — each option/space sets its own)? Drives the cost display. */
   protected readonly parentPriced = computed(() => ['single', 'volume', 'levels', 'bundle', 'build'].includes(this.soldAs()));
@@ -1764,60 +1427,11 @@ export class ItemEditComponent {
       default: return 'Pricing';
     }
   });
-  /** The "what does each mean?" info panel toggle for the sell-mode selector. */
-  protected readonly sellHelpOpen = signal(false);
-  /** The current mode — stored, else derived. A legacy item carrying the old
-   *  attributes.variants matrix (no stored soldAs, no child rows) opens in Option Levels
-   *  so its existing variants show without a manual mode switch (Liam 2026-11-26 — the
-   *  pre-child-row items). Then packages present → custom, else single. */
-  protected readonly soldAs = computed<SellModeCode>(() => {
-    const s = this.packagesMeta().soldAs;
-    if (s) return s;
-    if ((this.variantsState()?.dimensions?.length ?? 0) > 0) return 'levels';
-    return this.packages().length ? 'custom' : 'single';
-  });
-  /** Pick a sell mode — seeds the composition; confirms before replacing edited rows. */
-  protected async applySellMode(code: SellModeCode): Promise<boolean> {
-    if (code === this.soldAs() && this.packagesMeta().soldAs) return true;
-    const seed = sellModeSeed(code);
-    // Only warn once the USER has actually entered option data — a cost, a description or
-    // an image. Freshly SEEDED rows (Bronze/Silver/Gold names only, no price) don't count,
-    // so picking a mode then switching on an untouched item never nags (Liam 2026-12-02).
-    const hasRows = this.packages().some((p) => String(p.cost ?? '') !== '' || (p.description ?? '').trim() !== '' || (p.images?.length ?? 0) > 0);
-    // single clears options; tiers/sizes/colours/shapes/custom seed a named set → all REPLACE
-    // existing rows (Custom seeds its own generic Option 1/Option 2 rather than inheriting the
-    // previous style's names — Liam 2026-12-03). spaces starts clean too (a room/area set —
-    // Bronze/Silver/Gold are nonsense as spaces, Liam 2026-11-25): it seeds no rows, so
-    // "replace" clears to an empty capacity-unit set. The warn below only fires when the user
-    // entered real data (a cost/description/image), so swapping unpriced seeds never nags.
-    // 'bundle' clears the packages grid too (Liam 2026-12-03): a bundle authors its parts in the
-    // bundleParts list, never the packages grid — leaving package rows behind made an ex-Package
-    // bundle show stale Bronze/Silver/Gold in the quick-view + cost build-up. (Volume/levels KEEP
-    // their packages — e.g. volume's colour variants are legitimate, so they're not cleared here.)
-    const willReplaceRows = code === 'single' || code === 'spaces' || code === 'bundle' || code === 'build' || seed.rows.length > 0;
-    if (hasRows && willReplaceRows) {
-      const ok = await this.confirm.ask({
-        title: 'Change how this is sold?',
-        message: 'This replaces the current options with a fresh set — your edits to them will be lost.',
-        confirmLabel: 'Replace',
-        danger: true,
-      });
-      if (!ok) return false;
-    }
-    this.packagesMeta.set({ ...seed.meta, soldAs: code });
-    // Bundle / Build author their PARTS as child rows in the parts grid — flip the Add Ons
-    // presentation to the picklist grid so the supplier builds parts there. A Build's scope
-    // parts are phases/objects at fixed quantity, so they default to LOCKED (Liam 2026-12-07).
-    if (code === 'bundle') this.addonsMeta.update((m) => ({ ...m, presentation: 'picklist' }));
-    if (code === 'build') { this.addonsMeta.update((m) => ({ ...m, presentation: 'picklist' })); this.bundleLockDefault.set(true); }
-    if (willReplaceRows) {
-      const rows = seed.rows;
-      this.packages.set(rows.map((r) => ({ name: r.name, description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit: seed.rowUnit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: r.color ?? '' })));
-      this.selectedPackage.set(0);
-    }
-    this.scheduleSave();
-    return true;
-  }
+  /** The current mode — stored, else derived (shared derivation, sell-modes.ts). A legacy item
+   *  carrying the old attributes.variants matrix (no stored soldAs, no child rows) opens in Option
+   *  Levels so its existing variants show without a manual mode switch (Liam 2026-11-26). */
+  protected readonly soldAs = computed<SellModeCode>(() =>
+    deriveSoldAs(this.packagesMeta(), this.packages().length, this.variantsState()?.dimensions?.length ?? 0));
   protected readonly presentationOptions: EditFieldOption[] = [{ label: 'Buttons', value: 'buttons' }, { label: 'Picklist', value: 'picklist' }];
   protected readonly selectOptions: EditFieldOption[] = [{ label: 'Pick one', value: 'one' }, { label: 'Multipick', value: 'multi' }];
   protected readonly rawAttributes = signal<Record<string, unknown>>({});
@@ -2277,10 +1891,10 @@ export class ItemEditComponent {
   // ── Volume pricing + Options — preview cards + inline tier editor ───
   protected readonly filledTiers = computed(() => this.priceTiers().filter((t) => String(t.price).trim() !== ''));
 
-  // Volume tiers — edited inline on the Volume pricing tab (Liam 2026-12-03, was a dialog):
-  // mutate priceTiers directly and autosave, same as the rest of the editor.
-  protected addTier(): void { this.priceTiers.update((d) => [...d, { min: '', max: '', price: '' }]); this.scheduleSave(); }
-  protected removeTier(i: number): void { this.priceTiers.update((d) => d.filter((_, x) => x !== i)); this.scheduleSave(); }
+  // Volume tiers — edited inline via the shared app-volume-tiers-editor (Liam 2026-12-03 was a
+  // dialog; 2026-12-11 extracted to a shared component also used by the quick-view). The editor
+  // emits the whole array; we hold it + autosave, same as the rest of the editor.
+  protected onTiersChange(tiers: VolumeTier[]): void { this.priceTiers.set(tiers); this.scheduleSave(); }
 
   // ── Child lists (packages / add-ons / bundle parts) — ONE set of operations over a
   //    (list, selection) signal pair; each grid in the template wires its own signals in,
@@ -2289,13 +1903,13 @@ export class ItemEditComponent {
   //    — the row shape + editing are identical; only the list + persist target differ. ──
   /** A fresh, empty child row (spaces packages pass unit='capacity'). */
   private blankChildRow(unit = ''): PackageRow {
-    return { name: '', description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: '' };
+    return makeBlankChildRow(unit);
   }
   protected addChild(rows: WritableSignal<PackageRow[]>, sel: WritableSignal<number>, unit = '', lock = false): void {
     // New bundle parts inherit the Fixed/À la carte lock default, so a Fixed-Price set menu locks
     // every part — present and newly added (Liam 2026-12-03).
-    rows.update((l) => [...l, { ...this.blankChildRow(unit), lock }]);
-    sel.set(rows().length - 1); // edit the new one
+    const r = addChildRow(rows(), unit, lock);
+    rows.set(r.rows); sel.set(r.sel); // edit the new one
     this.scheduleSave();
   }
   /** A catalogue item (+ variant) was picked: fold it into the grid as a row seeded from the
@@ -2312,17 +1926,17 @@ export class ItemEditComponent {
     this.scheduleSave();
   }
   protected removeChild(rows: WritableSignal<PackageRow[]>, sel: WritableSignal<number>, i: number): void {
-    rows.update((l) => l.filter((_, x) => x !== i));
-    sel.set(Math.max(0, Math.min(sel(), rows().length - 1)));
+    const r = removeChildRow(rows(), sel(), i);
+    rows.set(r.rows); sel.set(r.sel);
     this.scheduleSave();
   }
   protected patchChild(rows: WritableSignal<PackageRow[]>, i: number, key: keyof PackageRow, val: string): void {
-    rows.update((l) => l.map((r, x) => (x === i ? { ...r, [key]: key === 'lock' ? val === 'true' : val } : r)));
+    rows.set(patchChildRow(rows(), i, key, val));
     this.scheduleSave();
   }
   /** The selected row's describe-groups changed (per-part Details) — store the map + autosave. */
   protected patchChildGroups(rows: WritableSignal<PackageRow[]>, i: number, groups: GroupMap): void {
-    rows.update((l) => l.map((r, x) => (x === i ? { ...r, groups } : r)));
+    rows.set(patchChildGroupsRow(rows(), i, groups));
     this.scheduleSave();
   }
 
@@ -2330,17 +1944,8 @@ export class ItemEditComponent {
    *  move the row, keep it selected, and save (sort_order is written server-side so the
    *  buyer/card/drill order matches). Shared by both tabs (pV2-STORE-VARIANT-CHILDREN-01). */
   protected onChildReorder(rows: WritableSignal<PackageRow[]>, sel: WritableSignal<number>, e: { from: number; to: number }): void {
-    rows.update((list) => {
-      const next = [...list];
-      const [moved] = next.splice(e.from, 1);
-      next.splice(e.to, 0, moved);
-      return next;
-    });
+    rows.set(reorderChildRows(rows(), e.from, e.to));
     sel.set(e.to);
-    this.scheduleSave();
-  }
-  protected patchTier(i: number, key: 'min' | 'max' | 'price', val: string): void {
-    this.priceTiers.update((d) => d.map((r, x) => (x === i ? { ...r, [key]: val } : r)));
     this.scheduleSave();
   }
 
@@ -2370,7 +1975,7 @@ export class ItemEditComponent {
   }
   /** Shared core — write child row `i`'s images + save (variants AND add-ons). */
   private patchChildImages(rows: WritableSignal<PackageRow[]>, i: number, images: GalleryImage[]): void {
-    rows.update((list) => list.map((r, x) => (x === i ? { ...r, images } : r)));
+    rows.set(patchChildImagesRow(rows(), i, images));
     this.scheduleSave();
   }
   private patchPackageImages(images: GalleryImage[]): void { this.patchChildImages(this.packages, this.selectedPackage(), images); }
@@ -2691,72 +2296,11 @@ export class ItemEditComponent {
 
   /** A child list (variants OR add-ons) → the child-item payload (named rows only). */
   private childPayload(rows: WritableSignal<PackageRow[]>): VariantInput[] {
-    return rows()
-      .filter((p) => p.name.trim() !== '')
-      .map((p) => ({
-        id: p.id,
-        name: p.name.trim(),
-        description: p.description.trim() || null,
-        cost: p.cost === '' ? null : Number(p.cost),
-        qty: p.qty === '' ? null : Number(p.qty),
-        lock: !!p.lock,
-        leadTime: p.leadTime === '' ? null : Number(p.leadTime),
-        groups: this.childFilledGroups(p.groups),
-        unit: p.unit || null,
-        serves: p.serves === '' ? null : Number(p.serves),
-        capacity: p.capacity === '' ? null : Number(p.capacity),
-        timeUnit: p.timeUnit || null,
-        size: p.size || null,
-        color: p.color || null,
-        images: p.images,
-        sourceItemId: p.sourceItemId || null,
-        variantId: p.variantId || null,
-      }));
+    return childRowsToPayload(rows());
   }
 
-  /** A loaded CHILD row (variant or add-on) → the editable table row (carries its id). */
-  /** Read a child's describe-groups out of its attributes (the 5 keys → label/value arrays). */
-  private childGroups(attrs: VariantRow['attributes']): GroupMap {
-    const src = (attrs as Record<string, unknown> | null) ?? {};
-    const out: GroupMap = {};
-    for (const { key } of GROUP_DEF) {
-      const v = src[key];
-      out[key] = Array.isArray(v) ? (v as { label?: string; value?: string }[]).map((r) => ({ label: r?.label ?? '', value: r?.value ?? '' })) : [];
-    }
-    return out;
-  }
-  /** The child's groups as FILLED arrays (drop blank rows) — written to its attributes on save. */
-  private childFilledGroups(groups: GroupMap): Record<string, { label: string; value: string }[]> {
-    const out: Record<string, { label: string; value: string }[]> = {};
-    for (const { key } of GROUP_DEF) {
-      const rows = (groups[key] ?? []).filter((r) => r.label.trim() !== '' || r.value.trim() !== '');
-      if (rows.length) out[key] = rows;
-    }
-    return out;
-  }
-
-  private childToPackageRow(v: VariantRow): PackageRow {
-    return {
-      id: v.id,
-      bpin: v.bpin ?? '',
-      name: v.name ?? '',
-      description: v.description ?? '',
-      cost: v.base_price == null ? '' : String(v.base_price),
-      qty: v.attributes?.qty == null ? '1' : String(v.attributes.qty),
-      lock: v.attributes?.lock === true,
-      leadTime: v.lead_time_days == null ? '' : String(v.lead_time_days),
-      groups: this.childGroups(v.attributes),
-      unit: v.unit ?? '',
-      serves: v.serves == null ? '' : String(v.serves),
-      capacity: v.attributes?.capacity == null ? '' : String(v.attributes.capacity),
-      timeUnit: v.time_unit ?? '',
-      size: v.attributes?.size ?? '',
-      images: Array.isArray(v.images) ? v.images : [],
-      color: v.attributes?.color ?? '',
-      sourceItemId: v.attributes?.source_item_id ?? undefined,
-      variantId: v.attributes?.variant_id ?? undefined,
-    };
-  }
+  /** Child-item hydrate/serialize — one copy in child-rows.util.ts (shared with the quick-view). */
+  private childToPackageRow(v: VariantRow): PackageRow { return variantRowToChildRow(v); }
 
   /** Reconcile a child list for the saved parent, then fold the minted ids back so the
    *  next save UPDATEs (never re-inserts). Skips the request for a list that's empty and

@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, linkedSignal, output, resource, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, linkedSignal, output, resource, signal, viewChild, WritableSignal } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../../core/api.service';
@@ -15,9 +16,20 @@ import { ItemAttributeCardsComponent } from '../../shared/catalogue/item-attribu
 import { ItemVariantPickerComponent } from '../../shared/catalogue/item-variant-picker.component';
 import { AddonMultipickerComponent, AddedAddon } from '../../shared/catalogue/addon-multipicker.component';
 import { CollectionStripComponent, Strip } from '../../shared/catalogue/collection-strip.component';
-import { allVariantImages, variantMatrixFor, childrenOfType, unitLabelFor, hirePeriodLabel } from '../../shared/catalogue/variants.util';
+import { allVariantImages, variantMatrixFor, childrenOfType, unitLabelFor, hirePeriodLabel, VariantChild } from '../../shared/catalogue/variants.util';
 import { tierUnitPrice } from '@ballpark/line-pricing';
 import { SupplierProfilePaneComponent } from './supplier-profile-pane.component';
+import { AutofocusDirective } from '../../shared/autofocus.directive';
+import { DrawerComponent } from '../../shared/drawer/drawer.component';
+import { ImagePickerComponent } from '../../shared/image-picker/image-picker.component';
+import { GalleryImage, PickerResult, PickerTab } from '../../core/media/media.types';
+import { VolumeTiersEditorComponent, VolumeTier } from '../../shared/catalogue/volume-tiers-editor.component';
+import { SellModeEditorComponent } from '../store/sell-mode-editor.component';
+import { PackagesMeta } from '../store/sell-modes';
+import { ChildRow } from '../store/item-children-editor.component';
+import { variantRowToChildRow, childRowsToPayload } from '../store/child-rows.util';
+import { EditFieldOption } from '../../shared/edit-field/edit-field.component';
+import { VariantRow, StoreItemWrite } from '../../core/store/store-item.service';
 
 /** Add-to-ballpark payload — the item + the chosen variant (pV2-STORE-VARIANTS-
  *  UPCHARGE-01). `variant` is null when the item has no variants / nothing picked. */
@@ -58,6 +70,7 @@ type Pane = 'item' | 'supplier';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     CurrencyPipe,
+    FormsModule,
     RouterLink,
     LucideAngularModule,
     DialogModule,
@@ -67,6 +80,11 @@ type Pane = 'item' | 'supplier';
     CollectionStripComponent,
     SupplierProfilePaneComponent,
     MarkdownPipe,
+    AutofocusDirective,
+    DrawerComponent,
+    ImagePickerComponent,
+    VolumeTiersEditorComponent,
+    SellModeEditorComponent,
   ],
   template: `
     <p-dialog
@@ -149,9 +167,17 @@ type Pane = 'item' | 'supplier';
               <div class="bp-qv2">
                 <div #imgCol class="bp-qv2__main min-w-0">
                   @if (imageList().length) {
-                    <!-- Main image with prev/next arrows; thumbnails below. -->
+                    <!-- Main image with prev/next arrows; thumbnails below. Owner on a draft:
+                         click the image to open the SAME Main-image drawer the edit page uses. -->
                     <div class="bp-qv2__hero-wrap">
-                      <img class="bp-qv2__hero" [src]="heroImage()" [alt]="it.name" />
+                      <img class="bp-qv2__hero" [src]="heroImage()" [alt]="it.name"
+                           [style.cursor]="canEditPhotos() ? 'pointer' : null"
+                           (click)="canEditPhotos() && imageDrawerOpen.set(true)" />
+                      @if (canEditPhotos()) {
+                        <button type="button" class="bp-qv2__img-edit" (click)="imageDrawerOpen.set(true)" aria-label="Edit photo">
+                          <lucide-icon name="pencil" [size]="13" /> Edit
+                        </button>
+                      }
                       @if (imageList().length > 1) {
                         <button type="button" class="bp-qv2__nav bp-qv2__nav--prev" aria-label="Previous image" (click)="heroStep(-1)">
                           <lucide-icon name="chevron-left" [size]="20" />
@@ -161,19 +187,42 @@ type Pane = 'item' | 'supplier';
                         </button>
                       }
                     </div>
-                    @if (imageList().length > 1) {
-                      <div class="bp-qv2__thumbs mt-2">
-                        @for (img of imageList(); track img; let i = $index) {
-                          <button type="button" class="bp-qv2__thumb" [class.bp-qv2__thumb--on]="heroIdx() === i"
-                                  [attr.aria-label]="'Image ' + (i + 1)" (click)="heroIdx.set(i)">
-                            <img [src]="img" [alt]="it.name + ' image ' + (i + 1)" />
-                          </button>
-                        }
-                      </div>
-                    }
+                  } @else if (canEditPhotos()) {
+                    <button type="button" class="bp-qv2__hero bp-qv2__hero--empty flex flex-col items-center justify-center gap-2 text-secondary"
+                            style="cursor:pointer" (click)="imageDrawerOpen.set(true)" aria-label="Add photos">
+                      <lucide-icon name="image-plus" [size]="30" [strokeWidth]="1.5" />
+                      <span class="bp-caption">Add photos</span>
+                    </button>
                   } @else {
                     <div class="bp-qv2__hero bp-qv2__hero--empty flex items-center justify-center text-secondary">
                       <lucide-icon name="store" [size]="28" [strokeWidth]="1.5" />
+                    </div>
+                  }
+                  <!-- Thumb row. Owner: real images + reserved "add" slots (stable height, room
+                       to add more). Shopper: the real gallery, only when there's more than one. -->
+                  @if (canEditPhotos()) {
+                    <div class="bp-qv2__thumbs mt-2">
+                      @for (slot of photoSlots(); track $index; let i = $index) {
+                        @if (slot) {
+                          <button type="button" class="bp-qv2__thumb" [class.bp-qv2__thumb--on]="heroIdx() === i"
+                                  [attr.aria-label]="'Image ' + (i + 1)" (click)="heroIdx.set(i)">
+                            <img [src]="slot" [alt]="it.name + ' image ' + (i + 1)" />
+                          </button>
+                        } @else {
+                          <button type="button" class="bp-qv2__thumb bp-qv2__thumb--add" (click)="imageDrawerOpen.set(true)" aria-label="Add image">
+                            <lucide-icon name="plus" [size]="16" />
+                          </button>
+                        }
+                      }
+                    </div>
+                  } @else if (imageList().length > 1) {
+                    <div class="bp-qv2__thumbs mt-2">
+                      @for (img of imageList(); track img; let i = $index) {
+                        <button type="button" class="bp-qv2__thumb" [class.bp-qv2__thumb--on]="heroIdx() === i"
+                                [attr.aria-label]="'Image ' + (i + 1)" (click)="heroIdx.set(i)">
+                          <img [src]="img" [alt]="it.name + ' image ' + (i + 1)" />
+                        </button>
+                      }
                     </div>
                   }
                 </div>
@@ -181,9 +230,24 @@ type Pane = 'item' | 'supplier';
                 <!-- RIGHT: all the detail — capped to the image column's height so
                      the image shows in full and the detail scrolls beside it. -->
                 <div class="bp-qv2__side" [style.--qv-side-max.px]="sideMaxH()">
-                  <h2 class="bp-qv2__name">@if (it.parentName) {<span class="font-normal text-secondary">{{ it.parentName }} — </span>}{{ it.name }}</h2>
-                  @if (it.description) {
-                    <div class="bp-md bp-body text-secondary" [innerHTML]="it.description | md"></div>
+                  <!-- Name + description + cost are inline-editable in place: click → the text
+                       turns red (same font, no box), blur saves (Liam 2026-12-11). -->
+                  @if (editingField() === 'name') {
+                    <input class="bp-qv2__name bp-inline-edit" appAutofocus [ngModel]="editBuf()" (ngModelChange)="editBuf.set($event)"
+                           (blur)="commitEdit()" (keydown.enter)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="Product name" />
+                  } @else {
+                    <h2 class="bp-qv2__name" [style.cursor]="canInlineEdit() ? 'text' : null" (click)="canInlineEdit() && startEdit('name')">@if (it.parentName) {<span class="font-normal text-secondary">{{ it.parentName }} — </span>}{{ dName() }}</h2>
+                  }
+                  @if (editingField() === 'description') {
+                    <textarea class="bp-body text-secondary bp-inline-edit mt-1" appAutofocus [ngModel]="editBuf()" (ngModelChange)="editBuf.set($event)"
+                              (blur)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="Description"></textarea>
+                  } @else if (dDescription()) {
+                    <div class="bp-md bp-body text-secondary" [style.cursor]="canInlineEdit() ? 'text' : null"
+                         (click)="canInlineEdit() && startEdit('description')" [innerHTML]="dDescription() | md"></div>
+                  } @else if (canInlineEdit()) {
+                    <button type="button" class="bp-inline-add mt-1" (click)="startEdit('description')">
+                      <lucide-icon name="pencil" [size]="13" /> Add a description
+                    </button>
                   }
                   <!-- Optional services (Liam 2026-11-30): the install service is an OPT-IN extra
                        (real case: "standard service includes install & de-rig, but for an additional
@@ -212,8 +276,72 @@ type Pane = 'item' | 'supplier';
                        (Liam 2026-11-24): the variant buttons carry no price (showPrice
                        false) and the configured price rides the Add-to-ballpark CTA, so a
                        "From £X" up top is misleading. Non-variant items still show it. -->
-                  @if (!hasVariantDims() && it.basePrice !== null) {
-                    <div class="bp-price-large">Cost {{ it.basePrice | currency: 'GBP' : 'symbol' : '1.0-0' }}@if (priceUnitLabel(it); as u) { <span class="bp-body-small font-normal text-secondary">&nbsp;{{ u }}</span> }</div>
+                  @if (!hasVariantDims()) {
+                    @if (editingField() === 'price') {
+                      <div class="bp-price-large">Cost £<input class="bp-inline-edit bp-price-input" appAutofocus type="text" inputmode="decimal"
+                            [ngModel]="editBuf()" (ngModelChange)="editBuf.set($event)" (blur)="commitEdit()" (keydown.enter)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="Cost" /></div>
+                    } @else if (dBasePrice() !== null) {
+                      <div class="bp-price-large" [style.cursor]="canInlineEdit() ? 'text' : null" (click)="canInlineEdit() && startEdit('price')">Cost {{ dBasePrice() | currency: 'GBP' : 'symbol' : '1.0-0' }}@if (priceUnitLabel(it); as u) { <span class="bp-body-small font-normal text-secondary">&nbsp;{{ u }}</span> }</div>
+                    } @else if (canInlineEdit()) {
+                      <div class="bp-price-large text-muted" style="cursor:text" (click)="startEdit('price')">Cost £</div>
+                    }
+                  }
+                  <!-- pV2-STORE-GUIDED-CREATE-01 — "add a section" affordance under the cost. The
+                       chip is revealed on hover; clicking it adds that section inline (Liam 2026-12-11). -->
+                  @if (canInlineEdit() && ((!optionsOpen() && !hasVariantDims()) || (!showVolume() && !tiers().length))) {
+                    <div class="bp-qv2__add-zone">
+                      @if (!optionsOpen() && !hasVariantDims()) {
+                        <button type="button" class="bp-section-chip" (click)="openOptions()" aria-label="Add options">
+                          <lucide-icon name="diamond" [size]="12" /> Options
+                        </button>
+                      }
+                      @if (!showVolume() && !tiers().length) {
+                        <button type="button" class="bp-section-chip" (click)="openVolume()" aria-label="Add volume pricing">
+                          <lucide-icon name="diamond" [size]="12" /> Volume pricing
+                        </button>
+                      }
+                    </div>
+                  }
+                  @if (optionsOpen()) {
+                    <div class="mt-3">
+                      <div class="flex items-center justify-between">
+                        <span class="bp-qv-spec__label"><lucide-icon name="diamond" [size]="13" /> Options</span>
+                        <button type="button" class="bp-btn--secondary bp-body-small" (click)="doneOptions()">Done</button>
+                      </div>
+                      <!-- The SAME "How is this sold?" widget as the edit page (pV2-STORE-SELLMODE-
+                           EXTRACT-01): one component, one copy of code. The quick-view owns the state
+                           (signals) and persists on (changed) via quiet saves — no dialog flash. -->
+                      <app-sell-mode-editor
+                        [editing]="true"
+                        [categoryName]="it.categoryName"
+                        forcedPrimary="package"
+                        currencySuffix=" (£)"
+                        [unitOptions]="unitOptions()"
+                        [timeUnitOptions]="timeUnitOptions()"
+                        [sizeOptions]="sizeOptions()"
+                        [variantDims]="0"
+                        [isNew]="false"
+                        [(packagesMeta)]="sellPackagesMeta"
+                        [(packages)]="sellPackages"
+                        [(selectedPackage)]="sellSelectedPackage"
+                        [(bundleParts)]="sellBundleParts"
+                        [(addonsMeta)]="sellAddonsMeta"
+                        [(bundleLockDefault)]="sellBundleLock"
+                        [(packageDrawerOpen)]="sellPackageDrawer"
+                        [unit]="sellUnit()" (unitChange)="onSellUnit($event)"
+                        [timeUnit]="sellTimeUnit()" (timeUnitChange)="onSellTimeUnit($event)"
+                        (changed)="onSellChanged()" />
+                    </div>
+                  }
+                  @if (showVolume()) {
+                    <div class="mt-3">
+                      <div class="flex items-center justify-between">
+                        <span class="bp-qv-spec__label"><lucide-icon name="diamond" [size]="13" /> Volume pricing</span>
+                        <button type="button" class="bp-btn--secondary bp-body-small" (click)="doneVolume()">Done</button>
+                      </div>
+                      <p class="bp-caption text-secondary mt-1">A tier per quantity band — Min to Max quantity and the unit price at that band. Leave Max blank for "and above".</p>
+                      <app-volume-tiers-editor [tiers]="volumeTiers()" (tiersChange)="onVolumeTiersChange($event)" />
+                    </div>
                   }
                   <!-- Variant group — only when the item actually has variants (incl. Option
                        Levels). The configured price rides the "Add to ballpark · £…" CTA, so
@@ -223,6 +351,35 @@ type Pane = 'item' | 'supplier';
                     <app-item-variant-picker [attributes]="it.attributes ?? null" [variants]="variantChildren()" [basePrice]="it.basePrice"
                                              [showPrice]="false" [initialSelection]="preselectVariant()"
                                              (selectionChange)="chosenCombo.set($event)" (imageChange)="onVariantImage($event)" />
+                    <!-- The SELECTED option's name / description / price — inline-editable exactly
+                         like the parent (click text → blue → blur saves). Edits go through the full
+                         ChildRow + saveVariants, so describe-groups / lead time aren't lost. -->
+                    @if (selectedChild(); as sc) {
+                      <div class="bp-qv2__child mt-2">
+                        @if (childEditingField() === 'name') {
+                          <input class="bp-qv2__child-name bp-inline-edit" appAutofocus [ngModel]="childEditBuf()" (ngModelChange)="childEditBuf.set($event)"
+                                 (blur)="commitChildEdit()" (keydown.enter)="commitChildEdit()" (keydown.escape)="cancelChildEdit()" aria-label="Option name" />
+                        } @else {
+                          <div class="bp-qv2__child-name" [style.cursor]="canInlineEdit() ? 'text' : null" (click)="canInlineEdit() && startChildEdit('name')">{{ sc.name }}</div>
+                        }
+                        @if (childEditingField() === 'description') {
+                          <textarea class="bp-body-small text-secondary bp-inline-edit mt-1" appAutofocus [ngModel]="childEditBuf()" (ngModelChange)="childEditBuf.set($event)"
+                                    (blur)="commitChildEdit()" (keydown.escape)="cancelChildEdit()" aria-label="Option description"></textarea>
+                        } @else if (sc.description) {
+                          <div class="bp-body-small text-secondary mt-0.5" [style.cursor]="canInlineEdit() ? 'text' : null" (click)="canInlineEdit() && startChildEdit('description')">{{ sc.description }}</div>
+                        } @else if (canInlineEdit()) {
+                          <button type="button" class="bp-inline-add mt-1" (click)="startChildEdit('description')"><lucide-icon name="pencil" [size]="13" /> Add a description</button>
+                        }
+                        @if (childEditingField() === 'price') {
+                          <div class="bp-qv2__child-price">£<input class="bp-inline-edit bp-price-input" appAutofocus type="text" inputmode="decimal"
+                                [ngModel]="childEditBuf()" (ngModelChange)="childEditBuf.set($event)" (blur)="commitChildEdit()" (keydown.enter)="commitChildEdit()" (keydown.escape)="cancelChildEdit()" aria-label="Option price" /></div>
+                        } @else if (sc.cost != null) {
+                          <div class="bp-qv2__child-price" [style.cursor]="canInlineEdit() ? 'text' : null" (click)="canInlineEdit() && startChildEdit('price')">{{ sc.cost | currency: 'GBP' : 'symbol' : '1.0-0' }}</div>
+                        } @else if (canInlineEdit()) {
+                          <div class="bp-qv2__child-price text-muted" style="cursor:text" (click)="startChildEdit('price')">£</div>
+                        }
+                      </div>
+                    }
                   }
 
                   <!-- pV2-ADDONS-01 — add-ons as their own group (buyer picks extras; each
@@ -252,10 +409,10 @@ type Pane = 'item' | 'supplier';
                     }
                   }
 
-                  @if (tiers().length) {
+                  @if (tiers().length && !showVolume()) {
                     <hr class="bp-qv2__rule" />
-                    <div>
-                      <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing@if (tierPriceUnit()) {&nbsp;· {{ tierPriceUnit() }}}</span>
+                    <div [style.cursor]="canInlineEdit() ? 'pointer' : null" (click)="canInlineEdit() && openVolume()">
+                      <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing@if (tierPriceUnit()) {&nbsp;· {{ tierPriceUnit() }}}@if (canInlineEdit()) { <lucide-icon name="pencil" [size]="12" class="ml-1 text-muted" /> }</span>
                       <dl class="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5">
                         @for (t of tiers(); track $index) {
                           <dt class="bp-body-small text-secondary">{{ t.min }}@if (t.max != null) {–{{ t.max }}} @else {+}</dt>
@@ -362,9 +519,60 @@ type Pane = 'item' | 'supplier';
         }
       </ng-template>
     </p-dialog>
+
+    <!-- Main-image editor — the SAME drawer + picker the edit-item page uses (no new drawer).
+         Non-modal here: it opens inside the quick-view's own modal dialog, so a second mask
+         would linger and trap focus/clicks after close (Liam 2026-12-11). -->
+    <app-drawer [(open)]="imageDrawerOpen" title="Main image" [modal]="false">
+      @if (imageDrawerOpen()) {
+        <app-image-picker
+          entityType="item"
+          [enabledTabs]="imageTabs"
+          [focalStep]="false"
+          [searchSeed]="dName()"
+          [currentImageUrl]="editCoverUrl()"
+          previewAspect="4/3"
+          (chosen)="onPickImage($event)"
+          (removed)="onRemoveImage()"
+          (cancelled)="imageDrawerOpen.set(false)"
+        />
+      }
+    </app-drawer>
   `,
   styles: [
     `
+      /* pV2-STORE-GUIDED-CREATE-01 — inline edit (owner, always-on). Editing keeps the field's
+         own typography (no resize / no box); the text turns BLUE — the one signal you're editing
+         it (blue not red, since the Cost label is already near-red) (Liam 2026-12-11). */
+      .bp-inline-edit, .bp-inline-edit:focus, .bp-inline-edit:focus-visible, .bp-inline-edit:hover {
+        background: transparent !important; border: 0 !important; border-radius: 0 !important; padding: 0 !important; margin: 0;
+        outline: none !important; box-shadow: none !important; appearance: none; -webkit-appearance: none;
+        color: #2563eb; -webkit-text-fill-color: #2563eb; caret-color: #2563eb; }
+      .bp-inline-edit::placeholder { color: color-mix(in srgb, #2563eb 45%, transparent); -webkit-text-fill-color: color-mix(in srgb, #2563eb 45%, transparent); }
+      /* Name + description fill the width; the cost amount stays inline on the "Cost £" row. */
+      textarea.bp-inline-edit, input.bp-qv2__name.bp-inline-edit { width: 100%; }
+      textarea.bp-inline-edit { resize: none; field-sizing: content; min-height: 3.5em; }
+      input.bp-price-input, input.bp-price-input:focus { font: inherit; width: 5ch; display: inline-block; }
+      input.bp-price-input::-webkit-outer-spin-button, input.bp-price-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+      .bp-inline-add { display: inline-flex; align-items: center; gap: 0.3rem; font-size: var(--text-sm, 0.85rem); color: var(--color-text-secondary); border: 1px dashed var(--color-border, rgba(0,0,0,0.2)); border-radius: 0.5rem; padding: 0.3rem 0.6rem; }
+      .bp-inline-add:hover { color: var(--theme-accent); border-color: var(--theme-accent); }
+      /* "Add a section" chip under the cost — muted uppercase label, revealed on hover of the
+         zone below the price (Liam 2026-12-11). */
+      .bp-section-chip { display: inline-flex; align-items: center; gap: 0.4rem; background: transparent; border: none; padding: 0.15rem 0;
+        font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-secondary); cursor: pointer; }
+      .bp-section-chip:hover { color: var(--theme-accent); }
+      .bp-qv2__add-zone { min-height: 2.25rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem; margin-top: 0.25rem; }
+      /* The selected option's detail — name / description / price, inline-editable like the parent. */
+      .bp-qv2__child { padding-top: 0.5rem; border-top: 1px solid var(--color-border-hairline); }
+      .bp-qv2__child-name { font-family: var(--font-display, var(--font-body)); font-size: var(--text-lg, 1.1rem); font-weight: 600; color: var(--color-text); }
+      .bp-qv2__child-price { margin-top: 0.25rem; font-size: var(--text-lg, 1.1rem); font-weight: 600; color: var(--color-text); }
+      .bp-qv2__add-zone .bp-section-chip { opacity: 0; transition: opacity .12s; }
+      .bp-qv2__add-zone:hover .bp-section-chip, .bp-qv2__add-zone:focus-within .bp-section-chip { opacity: 1; }
+      /* Owner's "Edit" badge over the hero image (top-right; clear of the nav arrows). */
+      .bp-qv2__hero-wrap { position: relative; }
+      .bp-qv2__img-edit { position: absolute; top: 0.6rem; right: 0.6rem; z-index: 2; display: inline-flex; align-items: center; gap: 0.3rem;
+        font-size: var(--text-sm, 0.8rem); color: #fff; background: rgba(0,0,0,0.55); border: none; border-radius: 999px; padding: 0.25rem 0.6rem; cursor: pointer; }
+      .bp-qv2__img-edit:hover { background: rgba(0,0,0,0.72); }
       /* Two-page switcher (pV2-STORE-QUICKVIEW-SUPPLIER-01). The viewport clips the
          200%-wide track horizontally; touch-action pan-y lets the dialog body scroll
          vertically while we own horizontal swipes. */
@@ -481,13 +689,20 @@ type Pane = 'item' | 'supplier';
       .bp-qv2__nav:hover { background: var(--color-fill); opacity: 1; }
       .bp-qv2__nav--prev { left: 8px; }
       .bp-qv2__nav--next { right: 8px; }
-      /* The empty placeholder still needs a visible frame to hold the icon. */
+      /* Empty placeholder matches the filled hero's footprint (4/3) so adding a photo
+         doesn't resize the dialog (Liam 2026-12-11). */
       .bp-qv2__hero--empty {
-        height: 200px;
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        height: auto;
         background: var(--color-fill);
         border-radius: var(--radius-card);
       }
       .bp-qv2__thumbs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+      /* Reserved "add image" placeholder tiles (owner), so the thumb row holds its space. */
+      .bp-qv2__thumb--add { display: inline-flex; align-items: center; justify-content: center; color: var(--color-text-secondary);
+        border-style: dashed; background: transparent; }
+      .bp-qv2__thumb--add:hover { color: var(--theme-accent); border-color: var(--theme-accent); }
       .bp-qv2__thumb {
         width: 56px;
         height: 56px;
@@ -562,6 +777,387 @@ export class QuickViewDialogComponent {
   protected readonly displayItem = computed<CatalogueItem | null>(() => this.focusStack().at(-1) ?? this.item());
   protected readonly canGoBack = computed(() => this.focusStack().length > 0);
   protected goBack(): void { this.focusStack.update((s) => s.slice(0, -1)); }
+
+  // ── pV2-STORE-GUIDED-CREATE-01 — inline edit (owner, always-on) ───────────
+  /** When true, an owner editing their OWN item can click the DESCRIPTION to edit it in place
+   *  (starting simple — just description for now). A real item (has id) saves a partial PUT via
+   *  `store.patchFields`; an id-less draft (guided create) emits `patch`. Off = read-only peek. */
+  readonly editable = input<boolean>(false);
+  readonly patch = output<Record<string, unknown>>();
+  /** Which field is mid-edit, and its live buffer. */
+  protected readonly editingField = signal<string | null>(null);
+  protected readonly editBuf = signal('');
+  /** Optimistic overrides layered over the (host-owned) item until it refreshes; resets
+   *  whenever the entry item changes. */
+  private readonly localEdits = linkedSignal<Record<string, unknown>>(() => { this.item(); return {}; });
+  /** Inline edit is allowed only on an editable surface AND for the active org's own item. */
+  protected readonly canInlineEdit = computed(() => this.editable() && !!this.displayItem()?.ownedByActiveOrg);
+  protected readonly dName = computed(() => (this.localEdits()['name'] as string | undefined) ?? this.displayItem()?.name ?? '');
+  protected readonly dDescription = computed<string | null>(() => (this.localEdits()['description'] as string | null | undefined) ?? this.displayItem()?.description ?? null);
+  protected readonly dBasePrice = computed<number | null>(() => {
+    const o = this.localEdits()['base_price'];
+    return o !== undefined ? (o as number | null) : (this.displayItem()?.basePrice ?? null);
+  });
+
+  protected startEdit(field: 'name' | 'description' | 'price'): void {
+    if (!this.canInlineEdit()) return;
+    this.editBuf.set(
+      field === 'name' ? this.dName()
+      : field === 'description' ? (this.dDescription() ?? '')
+      : (this.dBasePrice() !== null ? String(this.dBasePrice()) : ''));
+    this.editingField.set(field);
+  }
+  protected cancelEdit(): void { this.editingField.set(null); }
+  protected commitEdit(): void {
+    const field = this.editingField();
+    if (!field) return;
+    this.editingField.set(null);
+    if (field === 'price') {
+      const t = this.editBuf().trim();
+      const num = t === '' ? null : Number(t);
+      if (num !== null && (isNaN(num) || num < 0)) return;       // ignore junk
+      if (num === this.dBasePrice()) return;                     // no-op
+      this.localEdits.update((m) => ({ ...m, base_price: num }));
+      this.persist({ base_price: num });
+      return;
+    }
+    const raw = this.editBuf().trim();
+    if (field === 'name' && !raw) return;                        // never save a blank title
+    const value: string | null = field === 'description' ? (raw || null) : raw;
+    const current = field === 'name' ? this.dName() : this.dDescription();
+    if (value === current) return;                               // no-op
+    this.localEdits.update((m) => ({ ...m, [field]: value }));
+    this.persist({ [field]: value });
+  }
+  /** Save a partial edit: a real item (id) hits the partial PUT; an id-less draft emits
+   *  `patch` so the host (guided create) holds it until save. */
+  private persist(fields: Record<string, unknown>): void {
+    const it = this.displayItem();
+    if (it?.id) {
+      this.editsMade = true;   // refresh the grid once, on close (patchFields itself is quiet)
+      this.store.patchFields(it.id, fields).subscribe({ error: () => { /* keep optimistic; a host refresh reconciles */ } });
+    } else {
+      this.patch.emit(fields);
+    }
+  }
+  /** Any inline edit saved this session → invalidate the catalogue once on close so the My Shop
+   *  grid behind refreshes, WITHOUT flashing the open dialog mid-edit (Liam 2026-12-11). */
+  private editsMade = false;
+
+  // ── Image editing — reuses the edit-item page's Main-image drawer + picker ──
+  /** Photos edit on a draft/own item only — approved items lock photos (same rule as the
+   *  edit page: "duplicate to change them"), so hide the affordance there. */
+  protected readonly canEditPhotos = computed(() => this.canInlineEdit() && this.displayItem()?.approvalStatus !== 'approved');
+  protected readonly imageDrawerOpen = signal(false);
+  protected readonly imageTabs: PickerTab[] = ['upload', 'find'];
+  /** The item's image URLs, with any optimistic local edit layered over the read model. */
+  protected readonly dImageUrls = computed<string[]>(() => {
+    const o = this.localEdits()['image_urls'];
+    if (Array.isArray(o)) return o as string[];
+    const it = this.displayItem();
+    return it?.images?.length ? it.images : (it?.coverUrl ? [it.coverUrl] : []);
+  });
+  /** The cover currently in focus (hero) — what the picker shows as "current". */
+  protected readonly editCoverUrl = computed<string | null>(() => this.heroImage());
+  /** Owner thumb row: real images first, padded with empty "add" slots so the row keeps a
+   *  stable height and shows there's room for more (Liam 2026-12-11). */
+  private readonly PHOTO_SLOTS = 4;
+  protected readonly photoSlots = computed<(string | null)[]>(() => {
+    const urls = this.dImageUrls();
+    const out: (string | null)[] = [...urls];
+    while (out.length < this.PHOTO_SLOTS) out.push(null);
+    return out;
+  });
+  /** Persist a new ordered URL list as GalleryImage[] (cover = position 0 / is_hero). */
+  private saveImageUrls(urls: string[]): void {
+    this.localEdits.update((m) => ({ ...m, image_urls: urls }));          // optimistic
+    const images: GalleryImage[] = urls.map((url, i) => ({ url, focalX: 50, focalY: 50, is_hero: i === 0 }));
+    this.persist({ images });
+  }
+  /** Picker chose an image → promote it to cover (position 0), keep the rest. */
+  protected onPickImage(r: PickerResult): void {
+    this.imageDrawerOpen.set(false);
+    if (r.type !== 'image' || !r.url) return;
+    const rest = this.dImageUrls().filter((u) => u !== r.url);
+    this.saveImageUrls([r.url, ...rest]);
+    this.heroIdx.set(0);
+  }
+  /** Picker removed the current image → drop the cover; next image (if any) takes over. */
+  protected onRemoveImage(): void {
+    this.imageDrawerOpen.set(false);
+    const cover = this.editCoverUrl();
+    this.saveImageUrls(this.dImageUrls().filter((u) => u !== cover));
+    this.heroIdx.set(0);
+  }
+
+  // ── Volume pricing — the same tier grid the edit-item page uses, added inline on click ──
+  protected readonly volumeOpen = signal(false);
+  /** Existing tiers from the item's attributes (string form for editing); resets per item. */
+  private readonly savedTiers = computed<VolumeTier[]>(() => {
+    const a = this.displayItem()?.attributes as Record<string, unknown> | null | undefined;
+    const t = a?.['price_tiers'];
+    if (!Array.isArray(t)) return [];
+    return (t as { min?: number; max?: number | null; price?: number }[]).map((r) => ({
+      min: r.min != null ? String(r.min) : '',
+      max: r.max != null ? String(r.max) : '',
+      price: r.price != null ? String(r.price) : '',
+    }));
+  });
+  protected readonly volumeTiers = linkedSignal<VolumeTier[]>(() => this.savedTiers());
+  /** The editor is shown only while actively editing; Done collapses it back to the read-only
+   *  tier card below (Liam 2026-12-11). */
+  protected readonly showVolume = computed(() => this.volumeOpen());
+  protected openVolume(): void {
+    this.volumeOpen.set(true);
+    if (this.volumeTiers().length === 0) this.volumeTiers.set([{ min: '', max: '', price: '' }]);
+  }
+  // ── Options — the SAME app-sell-mode-editor the edit page uses (pV2-STORE-SELLMODE-EXTRACT-01).
+  //    The quick-view OWNS the selector state (two-way models below). Option VALUES (Bronze/Silver/
+  //    Gold …) are child items; they persist via saveVariants/saveBundleParts — which (unlike the
+  //    item save) DON'T bust the catalogue cache — and packages_meta + unit via the quiet patchFields.
+  //    So editing never reloads the host grid / flashes the dialog; the grid refreshes once on close
+  //    (editsMade). Saves are debounced so a keystroke in the package drawer doesn't thrash the API. ──
+  protected readonly optionsOpen = signal(false);
+  protected readonly sellPackagesMeta = signal<PackagesMeta>({ label: 'Package', presentation: 'buttons', select: 'one', soldAs: '' });
+  protected readonly sellPackages = signal<ChildRow[]>([]);
+  protected readonly sellSelectedPackage = signal(0);
+  protected readonly sellBundleParts = signal<ChildRow[]>([]);
+  protected readonly sellAddonsMeta = signal<PackagesMeta>({ label: 'Extra', presentation: 'buttons', select: 'multi', soldAs: '' });
+  protected readonly sellBundleLock = signal(true);
+  protected readonly sellPackageDrawer = signal(false);
+  protected readonly sellUnit = signal('');
+  protected readonly sellTimeUnit = signal('');
+
+  /** Codelist option lists — the same sources the edit page feeds the selector. (The backing
+   *  `getResource` fields are declared after the `api` inject below, so they're initialized by
+   *  the time these computeds are first read.) */
+  protected readonly unitOptions = computed<EditFieldOption[]>(() => (this.unitsRes.value() ?? []).map((u) => ({ label: u.label.replace(/\s*\(.*\)\s*$/, '').trim() || u.code, value: u.code })));
+  protected readonly timeUnitOptions = computed<EditFieldOption[]>(() => (this.timeUnitsRes.value() ?? []).map((u) => ({ label: u.label, value: u.code })));
+  protected readonly sizeOptions = computed<EditFieldOption[]>(() => (this.sizesRes.value() ?? []).map((u) => ({ label: u.label, value: u.code })));
+
+  /** Open the Options editor: hydrate the selector from the item (child rows + packages_meta +
+   *  unit), then reveal it. An id-less draft just opens empty (the host holds the state). */
+  protected async openOptions(): Promise<void> {
+    const it = this.displayItem();
+    const attrs = (it?.attributes as Record<string, unknown> | null) ?? {};
+    const meta = (attrs['packages_meta'] ?? {}) as Partial<PackagesMeta>;
+    this.sellPackagesMeta.set({
+      label: meta.label ?? 'Package', presentation: meta.presentation ?? 'buttons',
+      select: meta.select ?? 'one', soldAs: meta.soldAs ?? '', pricing: meta.pricing, bundleLock: meta.bundleLock,
+    });
+    this.sellUnit.set(it?.unit ?? '');
+    this.sellTimeUnit.set(it?.timeUnit ?? '');
+    this.sellSelectedPackage.set(0);
+    this.sellHydrated = !it?.id;      // id-less draft needs no fetch; real items must hydrate first
+    this.sellDirty = false;
+    if (it?.id) {
+      try {
+        const [vars, parts] = await Promise.all([
+          firstValueFrom(this.store.getVariants(it.id)),
+          firstValueFrom(this.store.getBundleParts(it.id)),
+        ]);
+        this.sellPackages.set(vars.map(variantRowToChildRow));
+        this.sellBundleParts.set(parts.map(variantRowToChildRow));
+        this.sellHydrated = true;
+      } catch { /* leave empty; the user can still author */ }
+    }
+    this.optionsOpen.set(true);
+  }
+  protected doneOptions(): void {
+    // Persist the choice on Done — cancel any pending debounce and flush now, so the save doesn't
+    // depend on a timer still being in flight. Only when a real change was made AND the editor
+    // hydrated: a failed fetch left the grids empty, and saving that would WIPE the real options
+    // (Liam 2026-12-11).
+    if (this.sellSaveTimer) { clearTimeout(this.sellSaveTimer); this.sellSaveTimer = null; }
+    if (this.sellDirty && this.sellHydrated) {
+      void this.flushSell();
+      // Reflect the saved options in the dialog right away — the read-model's `children` only
+      // refreshes when the grid reloads on close, so without this the option buttons didn't appear
+      // until a close + reopen (Liam 2026-12-11).
+      const id = this.displayItem()?.id;
+      if (id) this.refreshLocalChildren(id);
+    }
+    this.optionsOpen.set(false);
+  }
+  /** An edited option row → the read-model child shape, so the picker can render it immediately. */
+  private sellRowToChild(p: ChildRow, type: string): VariantChild {
+    return {
+      id: p.id, bpin: p.bpin ?? null, name: p.name, description: p.description || null,
+      cost: p.cost === '' ? null : Number(p.cost), unit: p.unit || null,
+      serves: p.serves === '' ? null : Number(p.serves), timeUnit: p.timeUnit || null,
+      attributes: {
+        color: p.color || null, capacity: p.capacity === '' ? null : Number(p.capacity),
+        size: p.size || null, qty: p.qty === '' ? null : Number(p.qty), lock: !!p.lock,
+      },
+      images: (p.images ?? []).map((im) => ({ url: im.url, is_hero: im.is_hero })),
+      type,
+    };
+  }
+  protected onSellUnit(u: string): void { this.sellUnit.set(u); this.onSellChanged(); }
+  protected onSellTimeUnit(u: string): void { this.sellTimeUnit.set(u); this.onSellChanged(); }
+
+  /** Any selector change → optimistically reflect packages_meta (so the pills/cost update in place)
+   *  and schedule a debounced persist. */
+  private sellSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A real selector change was made this session (gates the save — see doneOptions). */
+  private sellDirty = false;
+  /** The child grids were successfully loaded from the server (or it's a draft) — only then is it
+   *  safe to persist them; a failed fetch would otherwise save empty and wipe the options. */
+  private sellHydrated = false;
+  protected onSellChanged(): void {
+    const it = this.displayItem();
+    if (!it?.id) return;
+    if (!this.sellHydrated) return;   // ignore changes fired before/without a successful hydrate
+    this.sellDirty = true;
+    this.editsMade = true;
+    const attrs = { ...((it.attributes as Record<string, unknown>) ?? {}), packages_meta: this.sellPackagesMeta() };
+    this.localEdits.update((m) => ({ ...m, attributes: attrs }));
+    if (this.sellSaveTimer) clearTimeout(this.sellSaveTimer);
+    this.sellSaveTimer = setTimeout(() => void this.flushSell(), 500);
+  }
+  /** Persist the selector state: children quietly (no cache bust), then packages_meta + unit via the
+   *  quiet patchFields. Minted child ids are folded back by name so the next save UPDATEs, never
+   *  re-inserts (parity with item-edit's persistChildren). */
+  private async flushSell(): Promise<void> {
+    this.sellSaveTimer = null;
+    const it = this.displayItem();
+    if (!it?.id) return;
+    const attrs = { ...((it.attributes as Record<string, unknown>) ?? {}), packages_meta: this.sellPackagesMeta() };
+    try {
+      const savedVars = await firstValueFrom(this.store.saveVariants(it.id, childRowsToPayload(this.sellPackages())));
+      this.foldChildIds(this.sellPackages, savedVars);
+      const savedParts = await firstValueFrom(this.store.saveBundleParts(it.id, childRowsToPayload(this.sellBundleParts())));
+      this.foldChildIds(this.sellBundleParts, savedParts);
+      await firstValueFrom(this.store.patchFields(it.id, {
+        attributes: attrs, unit: this.sellUnit() || null, time_unit: this.sellTimeUnit() || null,
+      } as Partial<StoreItemWrite>));
+    } catch { /* keep optimistic; the close-time grid refresh reconciles */ }
+  }
+  private foldChildIds(sig: WritableSignal<ChildRow[]>, saved: VariantRow[]): void {
+    const byName = new Map(saved.map((r) => [r.name, r.id] as const));
+    sig.update((list) => list.map((p) => {
+      const rid = byName.get(p.name.trim());
+      return rid && rid !== p.id ? { ...p, id: rid } : p;
+    }));
+  }
+
+  // ── Selected option (child) — display + inline edit, mirroring the parent (Liam 2026-12-11) ──
+  /** The child row matching the current picker selection. Single-dimension packages select by the
+   *  option NAME (the dimension value), so match the child whose name is the chosen value. */
+  protected readonly selectedChild = computed<VariantChild | null>(() => {
+    const combo = this.chosenCombo();
+    if (!combo) return null;
+    const vals = new Set(Object.values(combo.values));
+    return this.variantChildren().find((c) => vals.has(c.name)) ?? null;
+  });
+  protected readonly childEditingField = signal<'name' | 'description' | 'price' | null>(null);
+  protected readonly childEditBuf = signal('');
+  private childEditIdx = -1;
+
+  /** Make sure the full ChildRow list is loaded before a child edit — edits MUST go through the
+   *  ChildRow shape (which carries describe-groups / lead time / source links), never the display
+   *  VariantChild (which drops them), or re-saving would wipe those fields. */
+  private async ensureSellHydrated(): Promise<void> {
+    const it = this.displayItem();
+    if (!it?.id || this.sellHydrated) return;
+    try {
+      const [vars, parts] = await Promise.all([
+        firstValueFrom(this.store.getVariants(it.id)),
+        firstValueFrom(this.store.getBundleParts(it.id)),
+      ]);
+      this.sellPackages.set(vars.map(variantRowToChildRow));
+      this.sellBundleParts.set(parts.map(variantRowToChildRow));
+      this.sellHydrated = true;
+    } catch { /* startChildEdit aborts if the row can't be resolved */ }
+  }
+  protected async startChildEdit(field: 'name' | 'description' | 'price'): Promise<void> {
+    if (!this.canInlineEdit()) return;
+    const child = this.selectedChild();
+    if (!child) return;
+    await this.ensureSellHydrated();
+    const rows = this.sellPackages();
+    let idx = child.id ? rows.findIndex((r) => r.id === child.id) : -1;
+    if (idx < 0) idx = rows.findIndex((r) => r.name.trim() === (child.name ?? '').trim());
+    if (idx < 0) return;                                  // can't resolve the row → don't edit
+    this.childEditIdx = idx;
+    this.childEditBuf.set(
+      field === 'name' ? (child.name ?? '')
+      : field === 'description' ? (child.description ?? '')
+      : (child.cost != null ? String(child.cost) : ''));
+    this.childEditingField.set(field);
+  }
+  protected cancelChildEdit(): void { this.childEditingField.set(null); }
+  protected commitChildEdit(): void {
+    const field = this.childEditingField();
+    const idx = this.childEditIdx;
+    this.childEditingField.set(null);
+    const it = this.displayItem();
+    if (!field || idx < 0 || !it?.id) return;
+    const rows = [...this.sellPackages()];
+    if (idx >= rows.length) return;
+    const row = { ...rows[idx] };
+    if (field === 'price') {
+      const t = this.childEditBuf().trim();
+      if (t !== '' && (isNaN(Number(t)) || Number(t) < 0)) return;   // ignore junk
+      if (row.cost === t) return;
+      row.cost = t;
+    } else {
+      const raw = this.childEditBuf().trim();
+      if (field === 'name' && !raw) return;                          // never blank a name
+      const oldName = row.name;
+      if (field === 'name') {
+        if (raw === oldName) return;
+        row.name = raw;
+        // Keep the picker selection matched after a rename (combo values are the option names).
+        const c = this.chosenCombo();
+        if (c) {
+          const vals = { ...c.values };
+          for (const k of Object.keys(vals)) if (vals[k] === oldName) vals[k] = raw;
+          this.chosenCombo.set({ ...c, values: vals });
+        }
+      } else {
+        if ((row.description ?? '') === raw) return;
+        row.description = raw;
+      }
+    }
+    rows[idx] = row;
+    this.sellPackages.set(rows);
+    this.editsMade = true;
+    this.refreshLocalChildren(it.id);                                // show the edit immediately
+    firstValueFrom(this.store.saveVariants(it.id, childRowsToPayload(rows)))
+      .then((saved) => this.foldChildIds(this.sellPackages, saved))
+      .catch(() => { /* keep optimistic; the close-time refresh reconciles */ });
+  }
+  /** Rebuild the optimistic children override from the current sell state (packages + bundle). */
+  private refreshLocalChildren(id: string): void {
+    this.localChildren.set({ id, children: [
+      ...this.sellPackages().filter((p) => p.name.trim()).map((p) => this.sellRowToChild(p, 'variant')),
+      ...this.sellBundleParts().filter((p) => p.name.trim()).map((p) => this.sellRowToChild(p, 'bundle')),
+    ] });
+  }
+  /** Serialise the editable string tiers to the stored numeric shape (drops price-less rows). */
+  private serializeTiers(tiers: VolumeTier[]): { min: number; max: number | null; price: number }[] {
+    return tiers
+      .filter((t) => String(t.price).trim() !== '')
+      .map((t) => ({ min: t.min === '' ? 0 : Number(t.min), max: t.max === '' ? null : Number(t.max), price: Number(t.price) }));
+  }
+  /** Typing only updates local state + the optimistic read-out — NOT the server. Saving on every
+   *  keystroke busts the catalogue cache and makes the host refetch, which flashed the dialog and
+   *  dropped the section mid-edit (Liam 2026-12-11). We persist once, on Done. */
+  protected onVolumeTiersChange(tiers: VolumeTier[]): void {
+    this.volumeTiers.set(tiers);
+    this.localEdits.update((m) => ({ ...m, price_tiers: this.serializeTiers(tiers) }));
+  }
+  protected doneVolume(): void {
+    // Drop any wholly-empty rows so a cancelled "Add tier" doesn't linger.
+    const rows = this.volumeTiers().filter((t) => `${t.min}${t.max}${t.price}`.trim() !== '');
+    this.volumeTiers.set(rows);
+    const price_tiers = this.serializeTiers(rows);
+    this.localEdits.update((m) => ({ ...m, price_tiers }));
+    const attrs = { ...((this.displayItem()?.attributes as Record<string, unknown>) ?? {}), price_tiers };
+    this.persist({ attributes: attrs });
+    this.volumeOpen.set(false);
+  }
   /** A strip link was clicked — fetch that item and push it into focus. In a management view
    *  (My Shop / admin) we first search the item's OWN supplier scope so own-org DRAFTS resolve
    *  (a public search only sees approved+active); otherwise / as a fallback, the public search. */
@@ -615,6 +1211,10 @@ export class QuickViewDialogComponent {
   private readonly auth = inject(AuthService);
   private readonly store = inject(StoreItemService);
   private readonly api = inject(ApiService);
+  /** Codelist resources backing the sell-mode editor's unit/size dropdowns (declared after `api`). */
+  private readonly unitsRes = this.api.getResource<{ code: string; label: string }[]>('/api/codelists/item_unit/values');
+  private readonly timeUnitsRes = this.api.getResource<{ code: string; label: string }[]>('/api/codelists/time_unit/values');
+  private readonly sizesRes = this.api.getResource<{ code: string; label: string }[]>('/api/codelists/size/values');
 
   // pV2-ADDONS-02 — the collections this item is in (+ their other members), lazy-loaded
   // when the dialog's item changes; drives the collection strip below the content.
@@ -666,6 +1266,8 @@ export class QuickViewDialogComponent {
   });
   /** Volume price tiers (guide pricing) — KEY data shown up top. */
   protected readonly tiers = computed(() => {
+    const o = this.localEdits()['price_tiers'];                 // optimistic (own-item edits)
+    if (Array.isArray(o)) return o as { min: number; max: number | null; price: number }[];
     const a = this.displayItem()?.attributes as Record<string, unknown> | null | undefined;
     return (a && Array.isArray(a['price_tiers']) ? a['price_tiers'] : []) as { min: number; max: number | null; price: number }[];
   });
@@ -739,14 +1341,25 @@ export class QuickViewDialogComponent {
     return typeof meta?.label === 'string' && meta.label.trim() ? meta.label.trim() : 'Space';
   });
   // pV2 child-item unification — the ONE `children` list, split by type for display.
-  protected readonly variantChildren = computed(() => childrenOfType(this.displayItem()?.children, 'variant'));
-  protected readonly addonChildren = computed(() => childrenOfType(this.displayItem()?.children, 'addon'));
+  /** Optimistic children override: after the owner edits Options in-dialog, the saved child rows
+   *  are layered here so the option picker appears IMMEDIATELY (the host read-model's `children`
+   *  only refreshes when the grid reloads on close). Resets per entry item (Liam 2026-12-11). */
+  private readonly localChildren = linkedSignal<{ id: string; children: VariantChild[] } | null>(() => { this.item(); return null; });
+  /** The children to render — the optimistic override (only for the item it was captured on, so a
+   *  focus-stack hop to a related item never shows the wrong options), else the read-model's. */
+  private readonly effectiveChildren = computed<unknown>(() => {
+    const lc = this.localChildren();
+    const it = this.displayItem();
+    return lc && it?.id === lc.id ? lc.children : it?.children;
+  });
+  protected readonly variantChildren = computed(() => childrenOfType(this.effectiveChildren(), 'variant'));
+  protected readonly addonChildren = computed(() => childrenOfType(this.effectiveChildren(), 'addon'));
   /** pV2-STORE-BUNDLE-01 — BUNDLE PARTS (type='bundle'): inclusions that auto-seed the cart. */
-  protected readonly bundleChildren = computed(() => childrenOfType(this.displayItem()?.children, 'bundle'));
+  protected readonly bundleChildren = computed(() => childrenOfType(this.effectiveChildren(), 'bundle'));
   /** pV2-STORE-SPACES-01 — SPACES/ROOMS (type='space'): a multi-pick cart group. For now they
    *  ride the add-on picker (same behavior); the distinct type lets them split into their own
    *  labelled group later with no data change. */
-  protected readonly spaceChildren = computed(() => childrenOfType(this.displayItem()?.children, 'space'));
+  protected readonly spaceChildren = computed(() => childrenOfType(this.effectiveChildren(), 'space'));
   /** The item has an item-cart = it carries bundle parts and/or optional add-ons and/or spaces.
    *  Drives the cart block, the parent cart row, and the footer qty placement. */
   protected readonly hasCart = computed(() => this.addonChildren().length > 0 || this.bundleChildren().length > 0 || this.spaceChildren().length > 0);
@@ -757,7 +1370,7 @@ export class QuickViewDialogComponent {
    *  send the gallery array. */
   protected readonly imageList = computed(() => {
     const it = this.displayItem();
-    const gallery = it?.images?.length ? it.images : (it?.coverUrl ? [it.coverUrl] : []);
+    const gallery = this.dImageUrls();
     // pV2-STORE-PACKAGES-01 — include package/variant covers (variantMatrixFor covers
     // both) so selecting a variant can jump the hero to its cover.
     const m = variantMatrixFor((it?.attributes as Record<string, unknown> | null) ?? null, this.variantChildren());
@@ -899,6 +1512,14 @@ export class QuickViewDialogComponent {
       // Seed the install opt-in from the edited line (entry item only); a fresh add / a
       // navigated-to related item starts off (Liam 2026-11-30).
       this.installOptIn.set(atEntry ? this.initialInstalled() : false);
+      // Reset the owner sell/child-edit state so option rows + edits never leak across items.
+      this.optionsOpen.set(false);
+      this.childEditingField.set(null);
+      this.childEditIdx = -1;
+      this.sellHydrated = false;
+      this.sellDirty = false;
+      this.sellPackages.set([]);
+      this.sellBundleParts.set([]);
     });
 
     // Track the active pane's height (ResizeObserver → auto-height the sliding track).
@@ -972,6 +1593,10 @@ export class QuickViewDialogComponent {
   protected readonly needsSelection = computed(() => this.hasVariantDims() && !this.chosenCombo());
 
   protected onVisible(visible: boolean): void {
-    if (!visible) { this.qty.set(1); this.periods.set(1); this.close.emit(); }
+    if (!visible) {
+      this.qty.set(1); this.periods.set(1);
+      if (this.editsMade) { this.catalogue.invalidate(); this.editsMade = false; }
+      this.close.emit();
+    }
   }
 }

@@ -158,6 +158,16 @@ export class StoreItemService {
     return this.api.put<StoreItem>(`/api/store/items/${id}`, body).pipe(this.bust());
   }
 
+  /** pV2-STORE-GUIDED-CREATE-01 — partial inline edit: PUT only the changed field(s).
+   *  Safe because StoreItemUpdateSchema is `.partial()` and the server updates only the
+   *  columns present in the body (dynamic SET) — untouched fields are preserved.
+   *  Deliberately does NOT bust the cache: the quick-view edits in place (optimistic), and
+   *  busting here makes the open grid resource reload + the dialog flash. The caller refreshes
+   *  the grid once, when the quick-view closes (Liam 2026-12-11). */
+  patchFields(id: string, fields: Partial<StoreItemWrite>): Observable<StoreItem> {
+    return this.api.put<StoreItem>(`/api/store/items/${id}`, fields);
+  }
+
   // pV2-ADMIN-ORG-ITEM-CREATE-01 — platform-admin cross-org item create/edit via
   // the admin-gated org-scoped endpoints (org from the URL, never the session).
   // The owner methods above (session-scoped /api/store/items) stay untouched.

@@ -172,16 +172,25 @@ function pluralise(word: string): string {
              row uses the FULL card width (the icons were cramped inside the padding);
              space-evenly then spreads them with equal edge margins = centred. -->
         <div class="-mx-3.5 mt-3 flex items-center justify-evenly">
-          <!-- Approved items are editable too now (photos locked in the editor). -->
-          <a
-            [routerLink]="editLink()"
-            class="bp-item-card__act"
-            title="Edit"
-            aria-label="Edit"
-            (click)="onEditClick($event)"
-          >
-            <lucide-icon name="square-pen" [size]="15" />
-          </a>
+          <!-- Approved items are editable too now (photos locked in the editor).
+               My Shop (inlineEdit) opens the Quick Edit dialog instead of routing to the full
+               editor page — the full page is still one click away from inside the dialog
+               (pV2-STORE-QUICKEDIT-01, Liam 2026-12-11). -->
+          @if (inlineEdit()) {
+            <button type="button" class="bp-item-card__act" title="Edit" aria-label="Edit" (click)="onEditInline($event)">
+              <lucide-icon name="square-pen" [size]="15" />
+            </button>
+          } @else {
+            <a
+              [routerLink]="editLink()"
+              class="bp-item-card__act"
+              title="Edit"
+              aria-label="Edit"
+              (click)="onEditClick($event)"
+            >
+              <lucide-icon name="square-pen" [size]="15" />
+            </a>
+          }
           <button type="button" class="bp-item-card__act" [disabled]="busy()" title="Duplicate" aria-label="Duplicate" (click)="onDuplicate($event)">
             <lucide-icon name="copy" [size]="15" />
           </button>
@@ -337,10 +346,16 @@ export class ItemCardComponent {
   /** Browse-only surface (shopfront): a body click always opens the Quick View,
    *  never the editor/review — even for admins/owners (Liam 2026-09-25). */
   readonly quickViewOnly = input<boolean>(false);
+  /** pV2-STORE-QUICKEDIT-01 — My Shop: the owner Edit pencil opens the Quick Edit dialog
+   *  (emits `edit`) instead of routing to the full editor page. Off elsewhere → the pencil
+   *  stays a routerLink to the editor. */
+  readonly inlineEdit = input<boolean>(false);
   readonly clicked = output<string>();
   readonly favouriteToggled = output<string>();
   readonly quoteToggled = output<string>();
   readonly quickView = output<string>();
+  /** Owner clicked Edit on a card where inlineEdit is set — host opens the Quick Edit dialog. */
+  readonly edit = output<string>();
 
   /** Quick view — don't also trigger the card's navigate-on-click. */
   protected onQuickView(e: Event): void {
@@ -544,6 +559,12 @@ export class ItemCardComponent {
   /** The Edit link navigates itself — don't also trigger the card open. */
   protected onEditClick(e: Event): void {
     e.stopPropagation();
+  }
+
+  /** My Shop Edit pencil → open the Quick Edit dialog (host-owned), not the card open. */
+  protected onEditInline(e: Event): void {
+    e.stopPropagation();
+    this.edit.emit(this.item().id);
   }
 
   /** Build-from-components entry — SHELVED (the button was replaced by Reclassify).
