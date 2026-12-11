@@ -338,7 +338,7 @@ const WHATS_HOT = "What's Hot";
                       }
                     </div>
                     }
-                    <app-edit-field class="w-44" label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="patch({ unit: $event })" />
+                    <app-edit-field class="w-44" label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="onUnitChange($event)" />
                     <!-- The unit-driven field: Serves (platter) / Time unit (time) / Size (size).
                          Exactly one, or none for each/per_guest. -->
                     @switch (form().unit) {
@@ -656,7 +656,7 @@ const WHATS_HOT = "What's Hot";
                 }
                 <div class="mt-2 flex flex-wrap items-end gap-4">
                   <app-edit-field class="w-44" [label]="'Ballpark Cost' + currencySuffix()" type="number" density="page" [editing]="editing()" [value]="form().base_price" (valueChange)="patch({ base_price: $event })" />
-                  <app-edit-field class="w-44" label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="patch({ unit: $event })" />
+                  <app-edit-field class="w-44" label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="onUnitChange($event)" />
                   @switch (form().unit) {
                     @case ('platter') {
                       <app-edit-field class="w-44" label="Serves" type="number" density="page" [editing]="editing()" [value]="form().serves" (valueChange)="patch({ serves: $event })" />
@@ -2262,6 +2262,16 @@ export class ItemEditComponent {
   protected patch(p: Partial<ItemForm>): void {
     this.form.update((f) => ({ ...f, ...p }));
     this.scheduleSave();
+  }
+
+  /** pV2-STORE-HIRE-UNIT-01 — picking the Time unit defaults the granularity to
+   *  Standard hire (flat), the common rental case; the supplier can switch to Day/
+   *  Week for a per-period rate. Only fills when empty, so an existing choice stands
+   *  and switching away-and-back doesn't clobber it (Liam 2026-12-10). */
+  protected onUnitChange(unit: string): void {
+    const p: Partial<ItemForm> = { unit };
+    if (unit === 'time' && !this.form().time_unit) p.time_unit = 'standard';
+    this.patch(p);
   }
 
   // ── Volume pricing + Options — preview cards + inline tier editor ───

@@ -60,6 +60,14 @@ read cross-org from `supplier_directory`. Blank window → "per hire".
 - dev2: Juno Hire min 1 / max 5 → saved → `supplier_directory` → card "Cost £985 · 1 to 3 days".
   (Liam QC'd card, quick-view, edit inputs.)
 
+## Iteration — 2026-12-10 (on branch, rides next promote)
+- **Time → Standard hire default.** Picking `unit = Time` now auto-fills the Time unit to
+  `standard` when the granularity is empty (`onUnitChange` in item-edit.component.ts),
+  covering manual Time selection outside a hire category. Only fills when empty, so a
+  supplier's explicit Day/Week choice stands and switching away-and-back doesn't clobber it.
+  Committed to `rebuild/org-slice`; not separately promoted — folds into the next preview
+  release (v0.14.4).
+
 ## Deferred / follow-ups
 - Standard **deposit** rule (engagement-scoped, seeds SOW) — not built; add when the SOW consumes it.
 - Supplier-only gate on the hire fields (cosmetic — non-suppliers leave blank).
