@@ -28,7 +28,7 @@ import { SellModeEditorComponent } from '../store/sell-mode-editor.component';
 import { PackagesMeta } from '../store/sell-modes';
 import { ChildRow } from '../store/item-children-editor.component';
 import { variantRowToChildRow, childRowsToPayload } from '../store/child-rows.util';
-import { EditFieldOption } from '../../shared/edit-field/edit-field.component';
+import { EditFieldComponent, EditFieldOption } from '../../shared/edit-field/edit-field.component';
 import { VariantRow, StoreItemWrite } from '../../core/store/store-item.service';
 
 /** Add-to-ballpark payload — the item + the chosen variant (pV2-STORE-VARIANTS-
@@ -79,6 +79,7 @@ type Pane = 'item' | 'supplier';
     AddonMultipickerComponent,
     CollectionStripComponent,
     SupplierProfilePaneComponent,
+    EditFieldComponent,
     MarkdownPipe,
     AutofocusDirective,
     DrawerComponent,
@@ -234,7 +235,7 @@ type Pane = 'item' | 'supplier';
                      the image shows in full and the detail scrolls beside it. -->
                 <div class="bp-qv2__side" [style.--qv-side-max.px]="sideMaxH()">
                   <!-- Name + description + cost are inline-editable in place: click → the text
-                       turns red (same font, no box), blur saves (Liam 2026-12-11). -->
+                       turns blue (same font, no box), blur saves (Liam 2026-12-11). -->
                   @if (editingField() === 'name') {
                     <input class="bp-qv2__name bp-inline-edit" appAutofocus [ngModel]="editBuf()" (ngModelChange)="editBuf.set($event)"
                            (blur)="commitEdit()" (keydown.enter)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="Product name" />
@@ -252,29 +253,8 @@ type Pane = 'item' | 'supplier';
                       <lucide-icon name="pencil" [size]="13" /> Add a description
                     </button>
                   }
-                  <!-- Optional services (Liam 2026-11-30): the install service is an OPT-IN extra
-                       (real case: "standard service includes install & de-rig, but for an additional
-                       charge we'll work with the designer for 2 days…"). Sits under the parent
-                       description so the opt-in is ABOVE the cart it drives. A checkbox opts in; it
-                       rides the add payload (installOptIn) + shows the live install row in the cart. -->
-                  @if (it.installDescription) {
-                    <hr class="bp-qv2__rule" />
-                    <div>
-                      @if ((it.installCost ?? 0) > 0) {
-                        <!-- Priced install → an OPT-IN extra (adds a cart line). -->
-                        <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services</span>
-                        <label class="mt-2 flex cursor-pointer items-start gap-2.5">
-                          <input type="checkbox" class="bp-check mt-0.5 shrink-0" [checked]="installOptIn()"
-                                 (change)="installOptIn.set(!installOptIn())" aria-label="Add the optional service" />
-                          <span class="bp-md bp-body-small text-secondary" [innerHTML]="it.installDescription | md"></span>
-                        </label>
-                      } @else {
-                        <!-- Free install (cost 0) → it's INCLUDED, not an opt-in (Liam 2026-12-01). -->
-                        <span class="bp-qv-spec__label"><lucide-icon name="check" [size]="13" /> Included services</span>
-                        <div class="mt-2 bp-md bp-body-small text-secondary" [innerHTML]="it.installDescription | md"></div>
-                      }
-                    </div>
-                  }
+                  <!-- Optional services now live in their own section slot below (Liam 2026-12-11) —
+                       inline-editable for the owner, opt-in for the shopper. -->
                   <!-- Standing base price hides whenever the item has a variant picker
                        (Liam 2026-11-24): the variant buttons carry no price (showPrice
                        false) and the configured price rides the Add-to-ballpark CTA, so a
@@ -289,27 +269,93 @@ type Pane = 'item' | 'supplier';
                       <div class="bp-price-large text-muted" style="cursor:text" (click)="startEdit('price')">Cost £</div>
                     }
                   }
-                  <!-- pV2-STORE-GUIDED-CREATE-01 — "add a section" affordance under the cost. The
-                       chip is revealed on hover; clicking it adds that section inline (Liam 2026-12-11). -->
-                  @if (canInlineEdit() && ((!optionsOpen() && !hasVariantDims()) || (!showVolume() && !tiers().length))) {
-                    <div class="bp-qv2__add-zone">
-                      @if (!optionsOpen() && !hasVariantDims()) {
-                        <button type="button" class="bp-section-chip" (click)="openOptions()" aria-label="Add options">
-                          <lucide-icon name="diamond" [size]="12" /> Options
-                        </button>
-                      }
-                      @if (!showVolume() && !tiers().length) {
-                        <button type="button" class="bp-section-chip" (click)="openVolume()" aria-label="Add volume pricing">
-                          <lucide-icon name="diamond" [size]="12" /> Volume pricing
-                        </button>
+                  <!-- ── Product sections — FIXED slots, in display order (Liam 2026-12-11): optional
+                       services, options, then volume pricing. Each shows a "+" add row while empty
+                       (owner), its full block once set; nothing reflows. Changing the option STYLE or
+                       adding / removing options is structural → the Edit button. Content only here. ── -->
+
+                  <!-- OPTIONAL SERVICES — inline editor when open; the service (opt-in for a priced
+                       one, "Included" for £0) with an owner edit-pencil when set; a "+" row while
+                       empty. The cost alone decides Included vs Optional (Liam 2026-12-11). -->
+                  @if (installOpen()) {
+                    <hr class="bp-qv2__rule" />
+                    <div class="flex items-center justify-between">
+                      <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services</span>
+                      <button type="button" class="bp-qv2__done" (click)="doneInstall()" aria-label="Done editing optional services"><lucide-icon name="check" [size]="14" /></button>
+                    </div>
+                    <!-- Same fields as the edit page's Installation section (app-edit-field) — Cost +
+                         Unit side by side, the service copy below. £0 ⇒ Included; >£0 ⇒ opt-in extra. -->
+                    <div class="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <app-edit-field label="Install Cost (£)" type="number" density="page" [editing]="true"
+                                      [value]="dInstallCost() !== null ? (dInstallCost() + '') : ''" (valueChange)="onInstallCost($event)" />
+                      <app-edit-field label="Unit" type="select" density="page" [options]="installUnitOptions" [editing]="true"
+                                      [value]="dInstallUnit() ?? 'per_item'" (valueChange)="onInstallUnit($event)" />
+                    </div>
+                    <div class="mt-3">
+                      <label class="bp-field-label">Included services</label>
+                      <textarea class="bp-store-textarea mt-1" rows="3" [ngModel]="dInstallDescription()" (ngModelChange)="onInstallDesc($event)"
+                                placeholder="What the service covers (e.g. install &amp; de-rig)…"></textarea>
+                    </div>
+                  } @else if (dInstallDescription(); as desc) {
+                    <hr class="bp-qv2__rule" />
+                    <div [style.cursor]="canInlineEdit() ? 'pointer' : null" (click)="canInlineEdit() && openInstall()">
+                      @if ((dInstallCost() ?? 0) > 0) {
+                        <!-- Priced → an OPT-IN extra (adds a cart line for the shopper). -->
+                        <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services@if (canInlineEdit()) { <lucide-icon name="pencil" [size]="12" class="ml-1 text-muted" /> }</span>
+                        <label class="mt-2 flex items-start gap-2.5" [class.cursor-pointer]="!canInlineEdit()">
+                          <input type="checkbox" class="bp-check mt-0.5 shrink-0" [checked]="installOptIn()" [disabled]="canInlineEdit()"
+                                 (change)="installOptIn.set(!installOptIn())" aria-label="Add the optional service" />
+                          <span class="bp-md bp-body-small text-secondary" [innerHTML]="desc | md"></span>
+                        </label>
+                      } @else {
+                        <!-- Free (£0) → INCLUDED, not an opt-in. -->
+                        <span class="bp-qv-spec__label"><lucide-icon name="check" [size]="13" /> Included services@if (canInlineEdit()) { <lucide-icon name="pencil" [size]="12" class="ml-1 text-muted" /> }</span>
+                        <div class="mt-2 bp-md bp-body-small text-secondary" [innerHTML]="desc | md"></div>
                       }
                     </div>
+                  } @else if (canInlineEdit()) {
+                    <button type="button" class="bp-qv2__add-row" (click)="openInstall()" aria-label="Add optional services">
+                      <lucide-icon name="plus" [size]="16" class="bp-qv2__add-plus" />
+                      <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services</span>
+                    </button>
                   }
-                  @if (optionsOpen()) {
+
+                  <!-- OPTION — chips + per-option edit when set; the "How is this sold?" setup when
+                       first adding; a "+ Options" row while empty. -->
+                  @if (hasVariantDims()) {
+                    <hr class="bp-qv2__rule" />
+                    <!-- Owner's section header carries the group label (packages_meta.label, e.g.
+                         "Package") + the package icon; the picker's own label row is suppressed below
+                         so it isn't shown twice. Shoppers keep the picker's native label (Liam 2026-12-11). -->
+                    @if (canInlineEdit()) {
+                      <span class="bp-qv-spec__label"><lucide-icon name="package" [size]="13" /> {{ optionGroupLabel() }}</span>
+                    }
+                    <!-- Owner Quick Edit renders its OWN editable "What's included" below, so the
+                         picker's read-only copy is suppressed (no duplicate description). -->
+                    <app-item-variant-picker [attributes]="it.attributes ?? null" [variants]="variantChildren()" [basePrice]="it.basePrice"
+                                             [showPrice]="false" [showWhatsIncluded]="!canInlineEdit()" [editable]="canInlineEdit()"
+                                             [showDimLabels]="!canInlineEdit()"
+                                             [initialSelection]="preselectVariant()"
+                                             (selectionChange)="chosenCombo.set($event)" (optionEdit)="onOptionEdit($event)"
+                                             (editStart)="onOptionEditStart($event)" (editCancel)="onOptionEditCancel()" (imageChange)="onVariantImage($event)" />
+                    @if (canInlineEdit() && selectedChild(); as sc) {
+                      <div class="bp-qv2__child mt-2">
+                        <span class="bp-qv-spec__label"><lucide-icon name="circle-check" [size]="13" /> What's included</span>
+                        @if (optionEditing() === sc.name) {
+                          <textarea class="bp-body-small bp-inline-edit mt-1" style="color:#2563eb;caret-color:#2563eb" [ngModel]="childEditBuf()" (ngModelChange)="childEditBuf.set($event)"
+                                    placeholder="Describe what's included…" aria-label="What's included"></textarea>
+                        } @else if (sc.description) {
+                          <div class="bp-body-small text-secondary mt-1">{{ sc.description }}</div>
+                        } @else {
+                          <div class="bp-body-small text-muted mt-1">No description yet — hit Edit on the option to add one.</div>
+                        }
+                      </div>
+                    }
+                  } @else if (optionsOpen()) {
                     <div class="mt-3">
                       <div class="flex items-center justify-between">
-                        <span class="bp-qv-spec__label"><lucide-icon name="diamond" [size]="13" /> Options</span>
-                        <button type="button" class="bp-btn--secondary bp-body-small" (click)="doneOptions()">Done</button>
+                        <span class="bp-qv-spec__label"><lucide-icon name="package" [size]="13" /> Options</span>
+                        <button type="button" class="bp-qv2__done" (click)="doneOptions()" aria-label="Done editing options"><lucide-icon name="check" [size]="14" /></button>
                       </div>
                       <!-- The SAME "How is this sold?" widget as the edit page (pV2-STORE-SELLMODE-
                            EXTRACT-01): one component, one copy of code. The quick-view owns the state
@@ -335,46 +381,11 @@ type Pane = 'item' | 'supplier';
                         [timeUnit]="sellTimeUnit()" (timeUnitChange)="onSellTimeUnit($event)"
                         (changed)="onSellChanged()" />
                     </div>
-                  }
-                  @if (showVolume()) {
-                    <div class="mt-3">
-                      <div class="flex items-center justify-between">
-                        <span class="bp-qv-spec__label"><lucide-icon name="diamond" [size]="13" /> Volume pricing</span>
-                        <button type="button" class="bp-btn--secondary bp-body-small" (click)="doneVolume()">Done</button>
-                      </div>
-                      <p class="bp-caption text-secondary mt-1">A tier per quantity band — Min to Max quantity and the unit price at that band. Leave Max blank for "and above".</p>
-                      <app-volume-tiers-editor [tiers]="volumeTiers()" (tiersChange)="onVolumeTiersChange($event)" />
-                    </div>
-                  }
-                  <!-- Variant group — only when the item actually has variants (incl. Option
-                       Levels). The configured price rides the "Add to ballpark · £…" CTA, so
-                       the picker shows no price here. A separator precedes it only when shown,
-                       so an add-on-only item never gets a stray divider. -->
-                  @if (hasVariantDims()) {
-                    <!-- Owner Quick Edit renders its OWN editable "What's included" below, so the
-                         picker's read-only copy is suppressed (no duplicate description). -->
-                    <app-item-variant-picker [attributes]="it.attributes ?? null" [variants]="variantChildren()" [basePrice]="it.basePrice"
-                                             [showPrice]="false" [showWhatsIncluded]="!canInlineEdit()" [editable]="canInlineEdit()"
-                                             [initialSelection]="preselectVariant()"
-                                             (selectionChange)="chosenCombo.set($event)" (optionEdit)="onOptionEdit($event)"
-                                             (editStart)="onOptionEditStart($event)" (editCancel)="onOptionEditCancel()" (imageChange)="onVariantImage($event)" />
-                    <!-- The selected option's "What's included". When the option is in edit mode
-                         (the chip's Edit button), the description turns into a blue textarea in step
-                         with the name + cost — one "edit option" gesture. Saved together on Done via
-                         the full ChildRow + saveVariants (describe-groups / lead time kept). -->
-                    @if (canInlineEdit() && selectedChild(); as sc) {
-                      <div class="bp-qv2__child mt-2">
-                        <span class="bp-qv-spec__label"><lucide-icon name="circle-check" [size]="13" /> What's included</span>
-                        @if (optionEditing() === sc.name) {
-                          <textarea class="bp-body-small bp-inline-edit mt-1" style="color:#2563eb;caret-color:#2563eb" [ngModel]="childEditBuf()" (ngModelChange)="childEditBuf.set($event)"
-                                    placeholder="Describe what's included…" aria-label="What's included"></textarea>
-                        } @else if (sc.description) {
-                          <div class="bp-body-small text-secondary mt-1">{{ sc.description }}</div>
-                        } @else {
-                          <div class="bp-body-small text-muted mt-1">No description yet — hit Edit on the option to add one.</div>
-                        }
-                      </div>
-                    }
+                  } @else if (canInlineEdit()) {
+                    <button type="button" class="bp-qv2__add-row" (click)="openOptions()" aria-label="Add options">
+                      <lucide-icon name="plus" [size]="16" class="bp-qv2__add-plus" />
+                      <span class="bp-qv-spec__label"><lucide-icon name="package" [size]="13" /> Options</span>
+                    </button>
                   }
 
                   <!-- pV2-ADDONS-01 — add-ons as their own group (buyer picks extras; each
@@ -404,7 +415,19 @@ type Pane = 'item' | 'supplier';
                     }
                   }
 
-                  @if (tiers().length && !showVolume()) {
+                  <!-- VOLUME PRICING — only offered when there are NO options: the package chips carry
+                       their own prices, so quantity bands don't apply (if we have options we don't have
+                       volume pricing — Liam 2026-12-11). Editor when open, tier card + pencil when set,
+                       "+ Volume pricing" row while empty. -->
+                  @if (!hasVariantDims()) {
+                  @if (showVolume()) {
+                    <hr class="bp-qv2__rule" />
+                    <div class="flex items-center justify-between">
+                      <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing</span>
+                      <button type="button" class="bp-qv2__done" (click)="doneVolume()" aria-label="Done editing volume pricing"><lucide-icon name="check" [size]="14" /></button>
+                    </div>
+                    <app-volume-tiers-editor [tiers]="volumeTiers()" (tiersChange)="onVolumeTiersChange($event)" />
+                  } @else if (tiers().length) {
                     <hr class="bp-qv2__rule" />
                     <div [style.cursor]="canInlineEdit() ? 'pointer' : null" (click)="canInlineEdit() && openVolume()">
                       <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing@if (tierPriceUnit()) {&nbsp;· {{ tierPriceUnit() }}}@if (canInlineEdit()) { <lucide-icon name="pencil" [size]="12" class="ml-1 text-muted" /> }</span>
@@ -415,7 +438,14 @@ type Pane = 'item' | 'supplier';
                         }
                       </dl>
                     </div>
+                  } @else if (canInlineEdit()) {
+                    <button type="button" class="bp-qv2__add-row" (click)="openVolume()" aria-label="Add volume pricing">
+                      <lucide-icon name="plus" [size]="16" class="bp-qv2__add-plus" />
+                      <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing</span>
+                    </button>
                   }
+                  }
+
                   <app-item-attribute-cards [attributes]="it.attributes ?? null" />
 
                   <!-- pV2-ADDONS-02 — Related items (complements this item points at) FIRST, then
@@ -549,6 +579,18 @@ type Pane = 'item' | 'supplier';
       textarea.bp-inline-edit { resize: none; field-sizing: content; min-height: 3.5em; }
       input.bp-price-input, input.bp-price-input:focus { font: inherit; width: 5ch; display: inline-block; }
       input.bp-price-input::-webkit-outer-spin-button, input.bp-price-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+      /* "+" add-section rows (owner, empty sections). A plus, then the section's own label/icon;
+         the whole row is the add affordance. */
+      .bp-qv2__add-row { display: flex; align-items: center; gap: 0.6rem; width: 100%; padding: 0.35rem 0; margin-top: 0.1rem;
+        background: transparent; border: 0; cursor: pointer; text-align: left; color: var(--color-text-secondary); }
+      .bp-qv2__add-row:hover { color: var(--theme-accent); }
+      .bp-qv2__add-row:hover .bp-qv-spec__label { color: var(--theme-accent); }
+      .bp-qv2__add-plus { flex: 0 0 auto; }
+      /* Section-editor "Done" — the same circular tick the option chips use, not a text button. */
+      .bp-qv2__done { display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem;
+        border-radius: 999px; border: 1px solid #2563eb; background: var(--color-surface); color: #2563eb; cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease; }
+      .bp-qv2__done:hover { background: #2563eb; color: #fff; }
       .bp-inline-add { display: inline-flex; align-items: center; gap: 0.3rem; font-size: var(--text-sm, 0.85rem); color: var(--color-text-secondary); border: 1px dashed var(--color-border, rgba(0,0,0,0.2)); border-radius: 0.5rem; padding: 0.3rem 0.6rem; }
       .bp-inline-add:hover { color: var(--theme-accent); border-color: var(--theme-accent); }
       /* "Add a section" chip under the cost — muted uppercase label, revealed on hover of the
@@ -965,6 +1007,53 @@ export class QuickViewDialogComponent {
     this.volumeOpen.set(true);
     if (this.volumeTiers().length === 0) this.volumeTiers.set([{ min: '', max: '', price: '' }]);
   }
+
+  // ── Optional services (install) — inline CONTENT editor (Liam 2026-12-11). The cost alone
+  //    decides the mode: £0 ⇒ "Included services", >£0 ⇒ an opt-in "Optional services" extra.
+  //    Persists install_description / install_cost / install_unit via the quiet patchFields +
+  //    an optimistic localEdits layer, so the open dialog updates without a grid reload. ──
+  protected readonly installOpen = signal(false);
+  /** Same option list + labels as the edit page's Installation section (one wording everywhere). */
+  protected readonly installUnitOptions: EditFieldOption[] = [
+    { label: 'Per item (× quantity)', value: 'per_item' },
+    { label: 'Per order (one-off)', value: 'per_order' },
+    { label: 'Percentage of cost', value: 'percentage' },
+  ];
+  protected readonly dInstallDescription = computed<string | null>(() => {
+    const o = this.localEdits()['install_description'];
+    return o !== undefined ? (o as string | null) : (this.displayItem()?.installDescription ?? null);
+  });
+  protected readonly dInstallCost = computed<number | null>(() => {
+    const o = this.localEdits()['install_cost'];
+    return o !== undefined ? (o as number | null) : (this.displayItem()?.installCost ?? null);
+  });
+  protected readonly dInstallUnit = computed<string | null>(() => {
+    const o = this.localEdits()['install_unit'];
+    return o !== undefined ? (o as string | null) : (this.displayItem()?.installUnit ?? null);
+  });
+  protected openInstall(): void { if (this.canInlineEdit()) this.installOpen.set(true); }
+  protected doneInstall(): void { this.installOpen.set(false); }
+  /** Layer an install edit over the read model + persist it (quiet patchFields), like the edit page. */
+  private patchInstall(fields: Record<string, unknown>): void {
+    this.localEdits.update((m) => ({ ...m, ...fields }));
+    this.persist(fields);
+  }
+  protected onInstallCost(v: string): void {
+    const t = (v ?? '').trim();
+    const cost = t === '' ? null : Number(t);
+    if (cost !== null && (isNaN(cost) || cost < 0)) return;         // ignore junk
+    if ((cost ?? null) !== (this.dInstallCost() ?? null)) this.patchInstall({ install_cost: cost });
+  }
+  protected onInstallUnit(v: string): void {
+    const unit = v || null;
+    if ((unit ?? null) !== (this.dInstallUnit() ?? null)) this.patchInstall({ install_unit: unit });
+  }
+  protected onInstallDesc(v: string): void {
+    const desc = (v ?? '').trim() || null;
+    if (desc === (this.dInstallDescription() ?? null)) return;
+    // Clearing the copy removes the whole service — drop its cost/unit too so no orphan lingers.
+    this.patchInstall(desc === null ? { install_description: null, install_cost: null, install_unit: null } : { install_description: desc });
+  }
   // ── Options — the SAME app-sell-mode-editor the edit page uses (pV2-STORE-SELLMODE-EXTRACT-01).
   //    The quick-view OWNS the selector state (two-way models below). Option VALUES (Bronze/Silver/
   //    Gold …) are child items; they persist via saveVariants/saveBundleParts — which (unlike the
@@ -972,6 +1061,15 @@ export class QuickViewDialogComponent {
   //    So editing never reloads the host grid / flashes the dialog; the grid refreshes once on close
   //    (editsMade). Saves are debounced so a keystroke in the package drawer doesn't thrash the API. ──
   protected readonly optionsOpen = signal(false);
+  /** The group label the owner's OPTION header shows — the saved packages_meta.label (e.g. "Package"),
+   *  with any optimistic sell-editor change layered over it; falls back to "Options" (Liam 2026-12-11). */
+  protected readonly optionGroupLabel = computed<string>(() => {
+    const live = (this.sellPackagesMeta().label ?? '').trim();
+    if (this.optionsOpen() && live) return live;
+    const attrs = this.displayItem()?.attributes as Record<string, unknown> | null;
+    const meta = attrs?.['packages_meta'] as { label?: string } | undefined;
+    return (meta?.label ?? '').trim() || 'Options';
+  });
   protected readonly sellPackagesMeta = signal<PackagesMeta>({ label: 'Package', presentation: 'buttons', select: 'one', soldAs: '' });
   protected readonly sellPackages = signal<ChildRow[]>([]);
   protected readonly sellSelectedPackage = signal(0);

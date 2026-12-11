@@ -25,7 +25,7 @@ export interface VariantSelection { values: Record<string, string>; price: numbe
       <div class="bp-variant-picker">
         @for (d of dimensions(); track d.name) {
           <div class="bp-variant-row">
-            <span class="bp-variant-row__label">{{ d.name }}</span>
+            @if (showDimLabels()) { <span class="bp-variant-row__label">{{ d.name }}</span> }
             @if (presentation() === 'picklist') {
               <!-- pV2-STORE-PACKAGES-01 — picklist presentation (packages_meta). -->
               <select class="bp-input-field bp-variant-select" (change)="choose(d.name, $any($event.target).value)">
@@ -181,6 +181,10 @@ export class ItemVariantPickerComponent {
   /** Show the read-only "What's included" copy under the choices. Off when the host renders its
    *  own editable version (owner Quick Edit) so the description isn't shown twice (Liam 2026-12-11). */
   readonly showWhatsIncluded = input<boolean>(true);
+  /** Show each dimension's own label row (the group label, e.g. "Package"). Off when the host
+   *  renders its own section header carrying that label (owner Quick Edit) so it isn't shown twice
+   *  (Liam 2026-12-11). */
+  readonly showDimLabels = input<boolean>(true);
   /** Owner Quick Edit — the option chips gain a hover edit button (bottom-right). Clicking it flips
    *  the chip into edit mode: name + price turn into blue inputs, and `optionEdit` fires on commit
    *  for the host to persist. Clicking the chip body still SELECTS the option (Liam 2026-12-11). */
