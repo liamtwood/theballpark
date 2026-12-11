@@ -166,19 +166,22 @@ type Pane = 'item' | 'supplier';
                    RIGHT column (all the detail) scrolls. Equal-width columns. -->
               <div class="bp-qv2">
                 <div #imgCol class="bp-qv2__main min-w-0">
-                  @if (imageList().length) {
+                  @if (heroGallery().length) {
                     <!-- Main image with prev/next arrows; thumbnails below. Owner on a draft:
-                         click the image to open the SAME Main-image drawer the edit page uses. -->
+                         click the image to open the photo drawer (item cover, or — while editing an
+                         option — that option's photos). -->
                     <div class="bp-qv2__hero-wrap">
                       <img class="bp-qv2__hero" [src]="heroImage()" [alt]="it.name"
                            [style.cursor]="canEditPhotos() ? 'pointer' : null"
-                           (click)="canEditPhotos() && imageDrawerOpen.set(true)" />
+                           (click)="canEditPhotos() && openImageDrawer(optionEditing() ? 'option' : 'item')" />
                       @if (canEditPhotos()) {
-                        <button type="button" class="bp-qv2__img-edit" (click)="imageDrawerOpen.set(true)" aria-label="Edit photo">
-                          <lucide-icon name="pencil" [size]="13" /> Edit
+                        <button type="button" class="bp-qv2__img-edit" (click)="openImageDrawer(optionEditing() ? 'option' : 'item')"
+                                [attr.aria-label]="optionEditing() ? 'Edit option photo' : 'Edit photo'"
+                                [title]="optionEditing() ? ('Photo for ' + optionEditing()) : 'Edit photo'">
+                          <lucide-icon name="pencil" [size]="13" />
                         </button>
                       }
-                      @if (imageList().length > 1) {
+                      @if (heroGallery().length > 1) {
                         <button type="button" class="bp-qv2__nav bp-qv2__nav--prev" aria-label="Previous image" (click)="heroStep(-1)">
                           <lucide-icon name="chevron-left" [size]="20" />
                         </button>
@@ -189,9 +192,9 @@ type Pane = 'item' | 'supplier';
                     </div>
                   } @else if (canEditPhotos()) {
                     <button type="button" class="bp-qv2__hero bp-qv2__hero--empty flex flex-col items-center justify-center gap-2 text-secondary"
-                            style="cursor:pointer" (click)="imageDrawerOpen.set(true)" aria-label="Add photos">
+                            style="cursor:pointer" (click)="openImageDrawer(optionEditing() ? 'option' : 'item')" [attr.aria-label]="optionEditing() ? ('Add photo for ' + optionEditing()) : 'Add photos'">
                       <lucide-icon name="image-plus" [size]="30" [strokeWidth]="1.5" />
-                      <span class="bp-caption">Add photos</span>
+                      <span class="bp-caption">{{ optionEditing() ? ('Add ' + optionEditing() + ' photo') : 'Add photos' }}</span>
                     </button>
                   } @else {
                     <div class="bp-qv2__hero bp-qv2__hero--empty flex items-center justify-center text-secondary">
@@ -209,15 +212,15 @@ type Pane = 'item' | 'supplier';
                             <img [src]="slot" [alt]="it.name + ' image ' + (i + 1)" />
                           </button>
                         } @else {
-                          <button type="button" class="bp-qv2__thumb bp-qv2__thumb--add" (click)="imageDrawerOpen.set(true)" aria-label="Add image">
+                          <button type="button" class="bp-qv2__thumb bp-qv2__thumb--add" (click)="openImageDrawer(optionEditing() ? 'option' : 'item')" aria-label="Add image">
                             <lucide-icon name="plus" [size]="16" />
                           </button>
                         }
                       }
                     </div>
-                  } @else if (imageList().length > 1) {
+                  } @else if (heroGallery().length > 1) {
                     <div class="bp-qv2__thumbs mt-2">
-                      @for (img of imageList(); track img; let i = $index) {
+                      @for (img of heroGallery(); track img; let i = $index) {
                         <button type="button" class="bp-qv2__thumb" [class.bp-qv2__thumb--on]="heroIdx() === i"
                                 [attr.aria-label]="'Image ' + (i + 1)" (click)="heroIdx.set(i)">
                           <img [src]="img" [alt]="it.name + ' image ' + (i + 1)" />
@@ -348,35 +351,27 @@ type Pane = 'item' | 'supplier';
                        the picker shows no price here. A separator precedes it only when shown,
                        so an add-on-only item never gets a stray divider. -->
                   @if (hasVariantDims()) {
+                    <!-- Owner Quick Edit renders its OWN editable "What's included" below, so the
+                         picker's read-only copy is suppressed (no duplicate description). -->
                     <app-item-variant-picker [attributes]="it.attributes ?? null" [variants]="variantChildren()" [basePrice]="it.basePrice"
-                                             [showPrice]="false" [initialSelection]="preselectVariant()"
-                                             (selectionChange)="chosenCombo.set($event)" (imageChange)="onVariantImage($event)" />
-                    <!-- The SELECTED option's name / description / price — inline-editable exactly
-                         like the parent (click text → blue → blur saves). Edits go through the full
-                         ChildRow + saveVariants, so describe-groups / lead time aren't lost. -->
-                    @if (selectedChild(); as sc) {
+                                             [showPrice]="false" [showWhatsIncluded]="!canInlineEdit()" [editable]="canInlineEdit()"
+                                             [initialSelection]="preselectVariant()"
+                                             (selectionChange)="chosenCombo.set($event)" (optionEdit)="onOptionEdit($event)"
+                                             (editStart)="onOptionEditStart($event)" (editCancel)="onOptionEditCancel()" (imageChange)="onVariantImage($event)" />
+                    <!-- The selected option's "What's included". When the option is in edit mode
+                         (the chip's Edit button), the description turns into a blue textarea in step
+                         with the name + cost — one "edit option" gesture. Saved together on Done via
+                         the full ChildRow + saveVariants (describe-groups / lead time kept). -->
+                    @if (canInlineEdit() && selectedChild(); as sc) {
                       <div class="bp-qv2__child mt-2">
-                        @if (childEditingField() === 'name') {
-                          <input class="bp-qv2__child-name bp-inline-edit" appAutofocus [ngModel]="childEditBuf()" (ngModelChange)="childEditBuf.set($event)"
-                                 (blur)="commitChildEdit()" (keydown.enter)="commitChildEdit()" (keydown.escape)="cancelChildEdit()" aria-label="Option name" />
-                        } @else {
-                          <div class="bp-qv2__child-name" [style.cursor]="canInlineEdit() ? 'text' : null" (click)="canInlineEdit() && startChildEdit('name')">{{ sc.name }}</div>
-                        }
-                        @if (childEditingField() === 'description') {
-                          <textarea class="bp-body-small text-secondary bp-inline-edit mt-1" appAutofocus [ngModel]="childEditBuf()" (ngModelChange)="childEditBuf.set($event)"
-                                    (blur)="commitChildEdit()" (keydown.escape)="cancelChildEdit()" aria-label="Option description"></textarea>
+                        <span class="bp-qv-spec__label"><lucide-icon name="circle-check" [size]="13" /> What's included</span>
+                        @if (optionEditing() === sc.name) {
+                          <textarea class="bp-body-small bp-inline-edit mt-1" style="color:#2563eb;caret-color:#2563eb" [ngModel]="childEditBuf()" (ngModelChange)="childEditBuf.set($event)"
+                                    placeholder="Describe what's included…" aria-label="What's included"></textarea>
                         } @else if (sc.description) {
-                          <div class="bp-body-small text-secondary mt-0.5" [style.cursor]="canInlineEdit() ? 'text' : null" (click)="canInlineEdit() && startChildEdit('description')">{{ sc.description }}</div>
-                        } @else if (canInlineEdit()) {
-                          <button type="button" class="bp-inline-add mt-1" (click)="startChildEdit('description')"><lucide-icon name="pencil" [size]="13" /> Add a description</button>
-                        }
-                        @if (childEditingField() === 'price') {
-                          <div class="bp-qv2__child-price">£<input class="bp-inline-edit bp-price-input" appAutofocus type="text" inputmode="decimal"
-                                [ngModel]="childEditBuf()" (ngModelChange)="childEditBuf.set($event)" (blur)="commitChildEdit()" (keydown.enter)="commitChildEdit()" (keydown.escape)="cancelChildEdit()" aria-label="Option price" /></div>
-                        } @else if (sc.cost != null) {
-                          <div class="bp-qv2__child-price" [style.cursor]="canInlineEdit() ? 'text' : null" (click)="canInlineEdit() && startChildEdit('price')">{{ sc.cost | currency: 'GBP' : 'symbol' : '1.0-0' }}</div>
-                        } @else if (canInlineEdit()) {
-                          <div class="bp-qv2__child-price text-muted" style="cursor:text" (click)="startChildEdit('price')">£</div>
+                          <div class="bp-body-small text-secondary mt-1">{{ sc.description }}</div>
+                        } @else {
+                          <div class="bp-body-small text-muted mt-1">No description yet — hit Edit on the option to add one.</div>
                         }
                       </div>
                     }
@@ -523,7 +518,7 @@ type Pane = 'item' | 'supplier';
     <!-- Main-image editor — the SAME drawer + picker the edit-item page uses (no new drawer).
          Non-modal here: it opens inside the quick-view's own modal dialog, so a second mask
          would linger and trap focus/clicks after close (Liam 2026-12-11). -->
-    <app-drawer [(open)]="imageDrawerOpen" title="Main image" [modal]="false">
+    <app-drawer [(open)]="imageDrawerOpen" [title]="imageTarget() ? (imageTarget() + ' photo') : 'Main image'" [modal]="false">
       @if (imageDrawerOpen()) {
         <app-image-picker
           entityType="item"
@@ -562,17 +557,21 @@ type Pane = 'item' | 'supplier';
         font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-secondary); cursor: pointer; }
       .bp-section-chip:hover { color: var(--theme-accent); }
       .bp-qv2__add-zone { min-height: 2.25rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem; margin-top: 0.25rem; }
-      /* The selected option's detail — name / description / price, inline-editable like the parent. */
-      .bp-qv2__child { padding-top: 0.5rem; border-top: 1px solid var(--color-border-hairline); }
-      .bp-qv2__child-name { font-family: var(--font-display, var(--font-body)); font-size: var(--text-lg, 1.1rem); font-weight: 600; color: var(--color-text); }
-      .bp-qv2__child-price { margin-top: 0.25rem; font-size: var(--text-lg, 1.1rem); font-weight: 600; color: var(--color-text); }
+      /* The selected option's editable "What's included" (owner Quick Edit) — label + the
+         description, inline-editable in place. */
+      .bp-qv2__child { display: flex; flex-direction: column; gap: 0.25rem; }
       .bp-qv2__add-zone .bp-section-chip { opacity: 0; transition: opacity .12s; }
       .bp-qv2__add-zone:hover .bp-section-chip, .bp-qv2__add-zone:focus-within .bp-section-chip { opacity: 1; }
-      /* Owner's "Edit" badge over the hero image (top-right; clear of the nav arrows). */
+      /* Owner's edit button over the hero image — the SAME small circular hover-pencil as the
+         option chips (bottom-right, clear of the centred nav arrows), so the whole Quick Edit
+         surface uses one affordance (Liam 2026-12-11). */
       .bp-qv2__hero-wrap { position: relative; }
-      .bp-qv2__img-edit { position: absolute; top: 0.6rem; right: 0.6rem; z-index: 2; display: inline-flex; align-items: center; gap: 0.3rem;
-        font-size: var(--text-sm, 0.8rem); color: #fff; background: rgba(0,0,0,0.55); border: none; border-radius: 999px; padding: 0.25rem 0.6rem; cursor: pointer; }
-      .bp-qv2__img-edit:hover { background: rgba(0,0,0,0.72); }
+      .bp-qv2__img-edit { position: absolute; right: 0.6rem; bottom: 0.6rem; z-index: 2; display: inline-flex; align-items: center; justify-content: center;
+        width: 1.9rem; height: 1.9rem; border-radius: 999px; border: 1px solid var(--color-border-hairline);
+        background: var(--color-surface); color: var(--color-text-secondary); cursor: pointer;
+        opacity: 0; transition: opacity 0.12s ease, color 0.12s ease, border-color 0.12s ease; }
+      .bp-qv2__hero-wrap:hover .bp-qv2__img-edit { opacity: 0.85; }
+      .bp-qv2__img-edit:hover { opacity: 1; color: var(--theme-accent); border-color: var(--theme-accent); }
       /* Two-page switcher (pV2-STORE-QUICKVIEW-SUPPLIER-01). The viewport clips the
          200%-wide track horizontally; touch-action pan-y lets the dialog body scroll
          vertically while we own horizontal swipes. */
@@ -849,6 +848,9 @@ export class QuickViewDialogComponent {
    *  edit page: "duplicate to change them"), so hide the affordance there. */
   protected readonly canEditPhotos = computed(() => this.canInlineEdit() && this.displayItem()?.approvalStatus !== 'approved');
   protected readonly imageDrawerOpen = signal(false);
+  /** When the drawer edits a specific OPTION's photo, this holds that option's name (captured at
+   *  open, so a selection change mid-drawer can't retarget the save); null = the item gallery. */
+  protected readonly imageTarget = signal<string | null>(null);
   protected readonly imageTabs: PickerTab[] = ['upload', 'find'];
   /** The item's image URLs, with any optimistic local edit layered over the read model. */
   protected readonly dImageUrls = computed<string[]>(() => {
@@ -857,13 +859,52 @@ export class QuickViewDialogComponent {
     const it = this.displayItem();
     return it?.images?.length ? it.images : (it?.coverUrl ? [it.coverUrl] : []);
   });
-  /** The cover currently in focus (hero) — what the picker shows as "current". */
-  protected readonly editCoverUrl = computed<string | null>(() => this.heroImage());
+  /** The cover currently in focus (hero) — what the picker shows as "current". For an option
+   *  target it's that option's current cover; otherwise the hero. */
+  protected readonly editCoverUrl = computed<string | null>(() => {
+    const target = this.imageTarget();
+    if (target) return this.optionImageUrls(target)[0] ?? null;
+    return this.heroImage();
+  });
+  /** The option's image URLs (cover first) from the hydrated sell rows, else the display child. */
+  private optionImageUrls(name: string): string[] {
+    const row = this.sellPackages().find((r) => r.name.trim() === name.trim());
+    if (row) return (row.images ?? []).map((im) => im.url).filter((u): u is string => !!u);
+    const sc = this.selectedChild();
+    return sc && sc.name.trim() === name.trim()
+      ? (sc.images ?? []).map((im) => im.url).filter((u): u is string => !!u)
+      : [];
+  }
+  /** Open the image drawer against the selected OPTION (when one is picked) or the item gallery. */
+  protected openImageDrawer(kind: 'item' | 'option'): void {
+    this.imageTarget.set(kind === 'option' ? (this.optionEditing() ?? this.selectedChild()?.name ?? null) : null);
+    this.imageDrawerOpen.set(true);
+  }
+  /** Set an option's gallery (cover = position 0) and persist via saveVariants; jump the hero. */
+  private async applyChildImage(value: string, urls: string[]): Promise<void> {
+    const it = this.displayItem();
+    if (!it?.id) return;
+    await this.ensureSellHydrated();
+    const rows = [...this.sellPackages()];
+    const idx = rows.findIndex((r) => r.name.trim() === value.trim());
+    if (idx < 0) return;
+    const images: GalleryImage[] = urls.map((url, i) => ({ url, focalX: 50, focalY: 50, is_hero: i === 0 }));
+    rows[idx] = { ...rows[idx], images };
+    this.sellPackages.set(rows);
+    this.editsMade = true;
+    this.refreshLocalChildren(it.id);                                // option's image now in the gallery
+    if (urls[0]) { const i = this.heroGallery().indexOf(urls[0]); if (i >= 0) this.heroIdx.set(i); }
+    firstValueFrom(this.store.saveVariants(it.id, childRowsToPayload(rows)))
+      .then((saved) => this.foldChildIds(this.sellPackages, saved))
+      .catch(() => { /* keep optimistic; the close-time refresh reconciles */ });
+  }
   /** Owner thumb row: real images first, padded with empty "add" slots so the row keeps a
    *  stable height and shows there's room for more (Liam 2026-12-11). */
   private readonly PHOTO_SLOTS = 4;
   protected readonly photoSlots = computed<(string | null)[]>(() => {
-    const urls = this.dImageUrls();
+    // While editing an option, the thumb row is that option's own photos; otherwise the item gallery.
+    const target = this.optionEditing();
+    const urls = target ? this.optionImageUrls(target) : this.dImageUrls();
     const out: (string | null)[] = [...urls];
     while (out.length < this.PHOTO_SLOTS) out.push(null);
     return out;
@@ -874,10 +915,17 @@ export class QuickViewDialogComponent {
     const images: GalleryImage[] = urls.map((url, i) => ({ url, focalX: 50, focalY: 50, is_hero: i === 0 }));
     this.persist({ images });
   }
-  /** Picker chose an image → promote it to cover (position 0), keep the rest. */
+  /** Picker chose an image → promote it to cover (position 0), keep the rest. Routes to the option
+   *  when the drawer was opened against one (add child image), else the item gallery. */
   protected onPickImage(r: PickerResult): void {
     this.imageDrawerOpen.set(false);
     if (r.type !== 'image' || !r.url) return;
+    const target = this.imageTarget();
+    if (target) {
+      const rest = this.optionImageUrls(target).filter((u) => u !== r.url);
+      void this.applyChildImage(target, [r.url, ...rest]);
+      return;
+    }
     const rest = this.dImageUrls().filter((u) => u !== r.url);
     this.saveImageUrls([r.url, ...rest]);
     this.heroIdx.set(0);
@@ -885,6 +933,12 @@ export class QuickViewDialogComponent {
   /** Picker removed the current image → drop the cover; next image (if any) takes over. */
   protected onRemoveImage(): void {
     this.imageDrawerOpen.set(false);
+    const target = this.imageTarget();
+    if (target) {
+      const cover = this.optionImageUrls(target)[0];
+      void this.applyChildImage(target, this.optionImageUrls(target).filter((u) => u !== cover));
+      return;
+    }
     const cover = this.editCoverUrl();
     this.saveImageUrls(this.dImageUrls().filter((u) => u !== cover));
     this.heroIdx.set(0);
@@ -1050,9 +1104,11 @@ export class QuickViewDialogComponent {
     const vals = new Set(Object.values(combo.values));
     return this.variantChildren().find((c) => vals.has(c.name)) ?? null;
   });
-  protected readonly childEditingField = signal<'name' | 'description' | 'price' | null>(null);
+  /** The option currently in edit mode (its original name) — drives the blue description textarea
+   *  and the option-scoped image column, in step with the chip's name + cost inputs. */
+  protected readonly optionEditing = signal<string | null>(null);
+  /** The live description buffer while an option is being edited (saved with name + cost on Done). */
   protected readonly childEditBuf = signal('');
-  private childEditIdx = -1;
 
   /** Make sure the full ChildRow list is loaded before a child edit — edits MUST go through the
    *  ChildRow shape (which carries describe-groups / lead time / source links), never the display
@@ -1068,45 +1124,42 @@ export class QuickViewDialogComponent {
       this.sellPackages.set(vars.map(variantRowToChildRow));
       this.sellBundleParts.set(parts.map(variantRowToChildRow));
       this.sellHydrated = true;
-    } catch { /* startChildEdit aborts if the row can't be resolved */ }
+    } catch { /* applyChildEdit aborts if the row can't be resolved */ }
   }
-  protected async startChildEdit(field: 'name' | 'description' | 'price'): Promise<void> {
-    if (!this.canInlineEdit()) return;
-    const child = this.selectedChild();
-    if (!child) return;
-    await this.ensureSellHydrated();
-    const rows = this.sellPackages();
-    let idx = child.id ? rows.findIndex((r) => r.id === child.id) : -1;
-    if (idx < 0) idx = rows.findIndex((r) => r.name.trim() === (child.name ?? '').trim());
-    if (idx < 0) return;                                  // can't resolve the row → don't edit
-    this.childEditIdx = idx;
-    this.childEditBuf.set(
-      field === 'name' ? (child.name ?? '')
-      : field === 'description' ? (child.description ?? '')
-      : (child.cost != null ? String(child.cost) : ''));
-    this.childEditingField.set(field);
+  /** The chip's Edit button opened — seed the description buffer and switch the panel into the
+   *  option's edit mode (description textarea blue; image column scoped to this option). */
+  protected onOptionEditStart(value: string): void {
+    this.optionEditing.set(value);
+    this.childEditBuf.set(this.selectedChild()?.description ?? '');
+    this.heroIdx.set(0);                          // show the option's own cover (or its empty state)
+    void this.ensureSellHydrated();
   }
-  protected cancelChildEdit(): void { this.childEditingField.set(null); }
-  protected commitChildEdit(): void {
-    const field = this.childEditingField();
-    const idx = this.childEditIdx;
-    this.childEditingField.set(null);
+  /** Esc / cancel — leave edit mode without saving the description. */
+  protected onOptionEditCancel(): void { this.optionEditing.set(null); }
+  /** Done — the chip emits name + cost; fold in the live description and save them together. */
+  protected onOptionEdit(e: { value: string; name: string; price: string }): void {
+    const description = this.optionEditing() === e.value ? this.childEditBuf() : undefined;
+    this.optionEditing.set(null);
+    void this.applyChildEdit(e.value, { name: e.name, price: e.price, description });
+  }
+  /** Apply an edit to the option whose CURRENT name is `value`: update whichever of name / price /
+   *  description were given, on the full ChildRow, then persist (saveVariants) — ONE save for the
+   *  chip (name+price together) and the "What's included" block (description). Keyed by name, so a
+   *  rename stays matched to the picker selection; the option's other fields (describe-groups, lead
+   *  time) are preserved. Both name and price arrive together, so a rename can't lose the reprice. */
+  private async applyChildEdit(value: string, changes: { name?: string; price?: string; description?: string }): Promise<void> {
     const it = this.displayItem();
-    if (!field || idx < 0 || !it?.id) return;
+    if (!it?.id) return;
+    await this.ensureSellHydrated();
     const rows = [...this.sellPackages()];
-    if (idx >= rows.length) return;
+    const idx = rows.findIndex((r) => r.name.trim() === value.trim());
+    if (idx < 0) return;                                  // can't resolve the row → don't edit
     const row = { ...rows[idx] };
-    if (field === 'price') {
-      const t = this.childEditBuf().trim();
-      if (t !== '' && (isNaN(Number(t)) || Number(t) < 0)) return;   // ignore junk
-      if (row.cost === t) return;
-      row.cost = t;
-    } else {
-      const raw = this.childEditBuf().trim();
-      if (field === 'name' && !raw) return;                          // never blank a name
-      const oldName = row.name;
-      if (field === 'name') {
-        if (raw === oldName) return;
+    let changed = false;
+    if (changes.name !== undefined) {
+      const raw = changes.name.trim();
+      if (raw && raw !== row.name) {                      // never blank a name
+        const oldName = row.name;
         row.name = raw;
         // Keep the picker selection matched after a rename (combo values are the option names).
         const c = this.chosenCombo();
@@ -1115,11 +1168,21 @@ export class QuickViewDialogComponent {
           for (const k of Object.keys(vals)) if (vals[k] === oldName) vals[k] = raw;
           this.chosenCombo.set({ ...c, values: vals });
         }
-      } else {
-        if ((row.description ?? '') === raw) return;
-        row.description = raw;
+        changed = true;
       }
     }
+    if (changes.price !== undefined) {
+      const t = changes.price.trim();
+      if (!(t !== '' && (isNaN(Number(t)) || Number(t) < 0)) && row.cost !== t) {  // ignore junk
+        row.cost = t;
+        changed = true;
+      }
+    }
+    if (changes.description !== undefined) {
+      const raw = changes.description.trim();
+      if ((row.description ?? '') !== raw) { row.description = raw; changed = true; }
+    }
+    if (!changed) return;
     rows[idx] = row;
     this.sellPackages.set(rows);
     this.editsMade = true;
@@ -1382,22 +1445,29 @@ export class QuickViewDialogComponent {
     const imgs = [...gallery, ...allVariantImages(m), ...allVariantImages(am), ...allVariantImages(bm), ...allVariantImages(sm)].filter((u): u is string => !!u);
     return [...new Set(imgs)];
   });
-  /** The selected image index into imageList() (hero + thumbnail gallery). */
+  /** The gallery the hero + nav page through. While editing an option, it's scoped to THAT option's
+   *  own photos (empty for an option with none → the "Add photos" state); otherwise the full merged
+   *  list so browsing jumps the hero to a picked variant's cover (Liam 2026-12-11). */
+  protected readonly heroGallery = computed<string[]>(() => {
+    const target = this.optionEditing();
+    return target ? this.optionImageUrls(target) : this.imageList();
+  });
+  /** The selected image index into heroGallery() (hero + thumbnail gallery). */
   protected readonly heroIdx = signal(0);
   protected readonly heroImage = computed(() => {
-    const imgs = this.imageList();
+    const imgs = this.heroGallery();
     if (!imgs.length) return null;
     return imgs[Math.min(Math.max(this.heroIdx(), 0), imgs.length - 1)];
   });
   /** Picking a variant option jumps the hero to its image; none → stay put (Liam). */
   protected onVariantImage(img: string | null): void {
     if (!img) return;
-    const i = this.imageList().indexOf(img);
+    const i = this.heroGallery().indexOf(img);
     if (i >= 0) this.heroIdx.set(i);
   }
   /** Prev / next arrows on the main image — wrap around the gallery. */
   protected heroStep(d: number): void {
-    const n = this.imageList().length;
+    const n = this.heroGallery().length;
     if (n) this.heroIdx.set((this.heroIdx() + d + n) % n);
   }
 
@@ -1514,8 +1584,8 @@ export class QuickViewDialogComponent {
       this.installOptIn.set(atEntry ? this.initialInstalled() : false);
       // Reset the owner sell/child-edit state so option rows + edits never leak across items.
       this.optionsOpen.set(false);
-      this.childEditingField.set(null);
-      this.childEditIdx = -1;
+      this.optionEditing.set(null);
+      this.imageTarget.set(null);
       this.sellHydrated = false;
       this.sellDirty = false;
       this.sellPackages.set([]);
