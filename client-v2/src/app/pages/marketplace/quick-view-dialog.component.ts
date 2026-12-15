@@ -24,7 +24,7 @@ import { DrawerComponent } from '../../shared/drawer/drawer.component';
 import { ImagePickerComponent } from '../../shared/image-picker/image-picker.component';
 import { GalleryImage, PickerResult, PickerTab } from '../../core/media/media.types';
 import { VolumeTiersEditorComponent, VolumeTier } from '../../shared/catalogue/volume-tiers-editor.component';
-import { SellModeEditorComponent } from '../store/sell-mode-editor.component';
+import { SellModeEditorComponent, PACKAGE_STYLES } from '../store/sell-mode-editor.component';
 import { PackagesMeta } from '../store/sell-modes';
 import { ChildRow } from '../store/item-children-editor.component';
 import { variantRowToChildRow, childRowsToPayload, blankChildRow } from '../store/child-rows.util';
@@ -301,9 +301,10 @@ type Pane = 'item' | 'supplier';
                        (owner), its full block once set; nothing reflows. Changing the option STYLE or
                        adding / removing options is structural → the Edit button. Content only here. ── -->
 
-                  <!-- OPTIONAL SERVICES — inline editor when open; the service (opt-in for a priced
-                       one, "Included" for £0) with an owner edit-pencil when set; a "+" row while
-                       empty. The cost alone decides Included vs Optional (Liam 2026-12-11). -->
+                  <!-- OPTIONAL SERVICES. Owner editing moved to Advanced Edit (Liam 2026-12-15) — this
+                       inline editor is PARKED (installOpen() stays false in Quick Edit; kept so the
+                       editor can be re-enabled without rebuilding). Read-only display + shopper opt-in
+                       are below. The cost alone decides Included vs Optional. -->
                   @if (installOpen()) {
                     <hr class="bp-qv2__rule" />
                     <div class="flex items-center justify-between">
@@ -324,11 +325,13 @@ type Pane = 'item' | 'supplier';
                                 placeholder="What the service covers (e.g. install &amp; de-rig)…"></textarea>
                     </div>
                   } @else if (dInstallDescription(); as desc) {
+                    <!-- Read-only in Quick Edit — owners manage optional services in Advanced Edit now
+                         (Liam 2026-12-15). Shoppers still opt in to a priced service. -->
                     <hr class="bp-qv2__rule" />
-                    <div [style.cursor]="canInlineEdit() ? 'pointer' : null" (click)="canInlineEdit() && openInstall()">
+                    <div>
                       @if ((dInstallCost() ?? 0) > 0) {
                         <!-- Priced → an OPT-IN extra (adds a cart line for the shopper). -->
-                        <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services@if (canInlineEdit()) { <lucide-icon name="pencil" [size]="12" class="ml-1 text-muted" /> }</span>
+                        <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services</span>
                         <label class="mt-2 flex items-start gap-2.5" [class.cursor-pointer]="!canInlineEdit()">
                           <input type="checkbox" class="bp-check mt-0.5 shrink-0" [checked]="installOptIn()" [disabled]="canInlineEdit()"
                                  (change)="installOptIn.set(!installOptIn())" aria-label="Add the optional service" />
@@ -336,15 +339,10 @@ type Pane = 'item' | 'supplier';
                         </label>
                       } @else {
                         <!-- Free (£0) → INCLUDED, not an opt-in. -->
-                        <span class="bp-qv-spec__label"><lucide-icon name="check" [size]="13" /> Included services@if (canInlineEdit()) { <lucide-icon name="pencil" [size]="12" class="ml-1 text-muted" /> }</span>
+                        <span class="bp-qv-spec__label"><lucide-icon name="check" [size]="13" /> Included services</span>
                         <div class="mt-2 bp-md bp-body-small text-secondary" [innerHTML]="desc | md"></div>
                       }
                     </div>
-                  } @else if (canInlineEdit()) {
-                    <button type="button" class="bp-qv2__add-row" (click)="openInstall()" aria-label="Add optional services">
-                      <lucide-icon name="plus" [size]="16" class="bp-qv2__add-plus" />
-                      <span class="bp-qv-spec__label"><lucide-icon name="wrench" [size]="13" /> Optional services</span>
-                    </button>
                   }
 
                   <!-- OPTION — chips + per-option edit when set; the "How is this sold?" setup when
@@ -360,6 +358,7 @@ type Pane = 'item' | 'supplier';
                     <!-- Owner Quick Edit renders its OWN editable "What's included" below, so the
                          picker's read-only copy is suppressed (no duplicate description). -->
                     <app-item-variant-picker [attributes]="it.attributes ?? null" [variants]="variantChildren()" [basePrice]="it.basePrice"
+                                             [parentUnit]="dUnit()" [parentTimeUnit]="dTimeUnit()" [parentServes]="dServes()"
                                              [showPrice]="false" [showWhatsIncluded]="!canInlineEdit()" [editable]="canInlineEdit()" [closeChildEdit]="closeChildEditSeq()"
                                              [showDimLabels]="!canInlineEdit()"
                                              [initialSelection]="preselectVariant()"
@@ -392,6 +391,8 @@ type Pane = 'item' | 'supplier';
                         [editing]="true"
                         [categoryName]="it.categoryName"
                         forcedPrimary="package"
+                        [styleDropdown]="true"
+                        [landStyle]="pendingEntryStyle()"
                         currencySuffix=" (£)"
                         [unitOptions]="unitOptions()"
                         [timeUnitOptions]="timeUnitOptions()"
@@ -410,10 +411,13 @@ type Pane = 'item' | 'supplier';
                         (changed)="onSellChanged()" />
                     </div>
                   } @else if (canInlineEdit()) {
-                    <button type="button" class="bp-qv2__add-row" (click)="openOptions()" aria-label="Add options">
-                      <lucide-icon name="plus" [size]="16" class="bp-qv2__add-plus" />
+                    <!-- Collapsed entry = a None-default dropdown (Liam 2026-12-15). Picking a style
+                         opens the editor landed on it; None keeps the item option-less. -->
+                    <div class="bp-qv2__opt-entry">
                       <span class="bp-qv-spec__label"><lucide-icon name="package" [size]="13" /> Options</span>
-                    </button>
+                      <app-edit-field class="w-40" type="select" density="drawer" [editing]="true"
+                                      [options]="entryStyleOptions" [value]="''" (valueChange)="pickEntryOption($event)" />
+                    </div>
                   }
 
                   <!-- pV2-ADDONS-01 — add-ons as their own group (buyer picks extras; each
@@ -443,11 +447,9 @@ type Pane = 'item' | 'supplier';
                     }
                   }
 
-                  <!-- VOLUME PRICING — a quantity discount, INDEPENDENT of options: it discounts the
-                       base, so it co-exists with same-price options (black/white chairs at one price,
-                       cheaper by the 100). Mixed per-option + volume pricing is a Bundle instead. Editor
-                       when open, tier card + pencil when set, "+ Volume pricing" row while empty (Liam
-                       2026-12-11). -->
+                  <!-- VOLUME PRICING — a quantity discount, INDEPENDENT of options. Owner editing moved
+                       to Advanced Edit (Liam 2026-12-15) — this inline editor is PARKED (showVolume()
+                       stays false in Quick Edit; kept for easy re-enable). Read-only tier card is below. -->
                   @if (showVolume()) {
                     <hr class="bp-qv2__rule" />
                     <div class="flex items-center justify-between">
@@ -456,9 +458,11 @@ type Pane = 'item' | 'supplier';
                     </div>
                     <app-volume-tiers-editor [tiers]="volumeTiers()" (tiersChange)="onVolumeTiersChange($event)" />
                   } @else if (tiers().length) {
+                    <!-- Read-only in Quick Edit — owners manage volume pricing in Advanced Edit now
+                         (Liam 2026-12-15). -->
                     <hr class="bp-qv2__rule" />
-                    <div [style.cursor]="canInlineEdit() ? 'pointer' : null" (click)="canInlineEdit() && openVolume()">
-                      <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing@if (tierPriceUnit()) {&nbsp;· {{ tierPriceUnit() }}}@if (canInlineEdit()) { <lucide-icon name="pencil" [size]="12" class="ml-1 text-muted" /> }</span>
+                    <div>
+                      <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing@if (tierPriceUnit()) {&nbsp;· {{ tierPriceUnit() }}}</span>
                       <dl class="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5">
                         @for (t of tiers(); track $index) {
                           <dt class="bp-body-small text-secondary">{{ t.min }}@if (t.max != null) {–{{ t.max }}} @else {+}</dt>
@@ -466,11 +470,6 @@ type Pane = 'item' | 'supplier';
                         }
                       </dl>
                     </div>
-                  } @else if (canInlineEdit()) {
-                    <button type="button" class="bp-qv2__add-row" (click)="openVolume()" aria-label="Add volume pricing">
-                      <lucide-icon name="plus" [size]="16" class="bp-qv2__add-plus" />
-                      <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing</span>
-                    </button>
                   }
 
                   <app-item-attribute-cards [attributes]="it.attributes ?? null" />
@@ -620,6 +619,8 @@ type Pane = 'item' | 'supplier';
       .bp-qv2__add-row:hover { color: var(--theme-accent); }
       .bp-qv2__add-row:hover .bp-qv-spec__label { color: var(--theme-accent); }
       .bp-qv2__add-plus { flex: 0 0 auto; }
+      /* Collapsed "Options" entry — label + the None-default style dropdown on one row (Liam 2026-12-15). */
+      .bp-qv2__opt-entry { display: flex; align-items: center; gap: 0.75rem; padding: 0.35rem 0; margin-top: 0.1rem; }
       /* Name row — the name grows, the edit toggle sits at the end of the SAME row. Reuses the
          Volume-pricing affordances: a muted pencil in view mode, the circular .bp-qv2__done tick
          while editing (Liam 2026-12-11). */
@@ -899,16 +900,18 @@ export class QuickViewDialogComponent {
    *  description, cost + units) between the read-only view and editable fields. Resets whenever
    *  the entry item changes, same as localEdits (Liam 2026-12-11). */
   protected readonly editMode = linkedSignal<boolean>(() => {
-    // Fresh / unfilled item (just quick-added) opens in edit mode so the owner fills it in;
-    // a filled item opens in the shopper-style preview. Keyed to item identity only (NOT
-    // displayItem/localEdits) so saving a field never flips the mode (Liam 2026-12-11).
-    const it = this.item();
-    return !!it && !it.description && !it.basePrice;
+    // Every item — empty or filled — opens in the clean preview with "+ Add …" rows; the owner
+    // clicks any field to drop into edit (enterParentEdit). Opening straight into the bare edit
+    // fields looked messy for a fresh item (Liam 2026-12-15). Keyed to item identity only (NOT
+    // displayItem/localEdits) so saving a field never flips the mode.
+    void this.item();                                   // reset to preview on each item
+    return false;
   });
   protected readonly inEdit = computed(() => this.canInlineEdit() && this.editMode());
   protected toggleEditMode(): void {
     if (!this.canInlineEdit()) return;
     this.editingField.set(null);          // drop any mid-edit inline buffer
+    if (this.editMode()) { this.commitName(); this.commitDesc(); }   // flush before leaving — don't rely on blur
     this.editMode.update((v) => !v);
   }
   protected readonly dName = computed(() => (this.localEdits()['name'] as string | undefined) ?? this.displayItem()?.name ?? '');
@@ -1259,6 +1262,19 @@ export class QuickViewDialogComponent {
   //    So editing never reloads the host grid / flashes the dialog; the grid refreshes once on close
   //    (editsMade). Saves are debounced so a keystroke in the package drawer doesn't thrash the API. ──
   protected readonly optionsOpen = signal(false);
+  /** The collapsed "Options" entry is a None-default dropdown (Liam 2026-12-15): None + the package
+   *  styles (one shared source). Picking a style opens the editor already landed on it. */
+  protected readonly entryStyleOptions: EditFieldOption[] = [
+    { value: '', label: 'None' },
+    ...PACKAGE_STYLES.map((s) => ({ value: s.code, label: s.label })),
+  ];
+  /** The style the entry dropdown picked — passed to the editor so it lands there once on open. */
+  protected readonly pendingEntryStyle = signal<string | null>(null);
+  protected async pickEntryOption(code: string): Promise<void> {
+    if (!code) return;                       // None → stay collapsed, no options
+    this.pendingEntryStyle.set(code);
+    await this.openOptions();                // hydrate + open; the editor applies pendingEntryStyle once
+  }
   /** The group label the owner's OPTION header shows — the saved packages_meta.label (e.g. "Package"),
    *  with any optimistic sell-editor change layered over it; falls back to "Options" (Liam 2026-12-11). */
   protected readonly optionGroupLabel = computed<string>(() => {
@@ -1328,6 +1344,7 @@ export class QuickViewDialogComponent {
       if (id) this.refreshLocalChildren(id);
     }
     this.optionsOpen.set(false);
+    this.pendingEntryStyle.set(null);
   }
   /** An edited option row → the read-model child shape, so the picker can render it immediately. */
   private sellRowToChild(p: ChildRow, type: string): VariantChild {
@@ -1923,6 +1940,7 @@ export class QuickViewDialogComponent {
       this.installOptIn.set(atEntry ? this.initialInstalled() : false);
       // Reset the owner sell/child-edit state so option rows + edits never leak across items.
       this.optionsOpen.set(false);
+      this.pendingEntryStyle.set(null);
       this.optionEditing.set(null);
       this.imageTarget.set(null);
       this.sellHydrated = false;
@@ -2007,6 +2025,8 @@ export class QuickViewDialogComponent {
    *  WITHOUT a visibleChange, so onVisible alone missed it and the reopened dialog read a stale cached
    *  row ("edit doesn't show until I refresh", Liam 2026-12-15). */
   protected requestClose(): void {
+    // Flush any in-progress parent edit — closing tears the input down without a blur (Liam 2026-12-15).
+    if (this.inEdit()) { this.commitName(); this.commitDesc(); }
     if (this.editsMade) { this.catalogue.invalidate(); this.editsMade = false; }
     this.close.emit();
   }

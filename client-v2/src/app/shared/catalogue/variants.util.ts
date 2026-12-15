@@ -198,7 +198,15 @@ export function variantMatrixFor(attributes: Record<string, unknown> | null, var
   const a = attributes ?? {};
   const meta = (a['packages_meta'] ?? {}) as { label?: unknown };
   const label = typeof meta.label === 'string' && meta.label.trim() ? meta.label.trim() : 'Package';
-  return normalizeVariants(a['variants']) ?? childrenToMatrix(variants, label, parent) ?? packagesToMatrix(a['packages'], label);
+  const m = normalizeVariants(a['variants']) ?? childrenToMatrix(variants, label, parent) ?? packagesToMatrix(a['packages'], label);
+  // Children inherit the parent's unit basis for DISPLAY: a value with no unit of its own shows the
+  // parent's label (e.g. a "per day" item → each colour reads "£11 per day") (Liam 2026-12-15). The
+  // variants-shape path (normalizeVariants) carries no per-value unit, so fill it here uniformly.
+  if (m && parent) {
+    const parentLabel = unitLabelFor(parent.unit, parent.timeUnit, parent.serves);
+    if (parentLabel) for (const d of m.dimensions) for (const v of d.values) { if (!v.unitLabel) v.unitLabel = parentLabel; }
+  }
+  return m;
 }
 
 /** Final unit price for a selection: base, then per dimension in order — absolute

@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, model, output, signal, untracked, TemplateRef } from '@angular/core';
 import { LucideAngularModule } from 'lucide-angular';
 import { ConfirmService } from '../../shared/confirm/confirm.service';
-import { EditFieldOption } from '../../shared/edit-field/edit-field.component';
+import { EditFieldComponent, EditFieldOption } from '../../shared/edit-field/edit-field.component';
 import { ItemChildrenEditorComponent, ChildRow } from './item-children-editor.component';
 import { GroupMap } from './describe-groups.component';
 import { SellModeCode, PackagesMeta, sellModeSeed, deriveSoldAs, usesPackageStyle as usesPkgStyle, derivePricingMode } from './sell-modes';
@@ -16,10 +16,22 @@ import { addChildRow, removeChildRow, patchChildRow, patchChildGroupsRow, reorde
  *  load path is untouched — this component only renders the selector and runs the pure selection
  *  logic, emitting `changed` whenever it mutates state so the host can autosave. Per-row image
  *  upload stays in the host and is projected in via `imagesTpl`. */
+/** The package STYLE dimensions — the one source for both the editor's style picker and the
+ *  quick-view "Options" entry dropdown (Liam 2026-12-15). */
+export const PACKAGE_STYLES: { code: SellModeCode; label: string }[] = [
+  { code: 'tiers', label: 'Package' },
+  { code: 'sizes', label: 'Size' },
+  { code: 'ranks', label: 'Level' },
+  { code: 'colours', label: 'Colour' },
+  { code: 'shapes', label: 'Shape' },
+  { code: 'menu', label: 'Menu' },
+  { code: 'custom', label: 'Custom' },
+];
+
 @Component({
   selector: 'app-sell-mode-editor',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [LucideAngularModule, ItemChildrenEditorComponent],
+  imports: [LucideAngularModule, ItemChildrenEditorComponent, EditFieldComponent],
   template: `
     <div class="bp-qv-spec">
       <!-- The primary "How is this sold?" row (Single / Options / Bundle …) hides when the host
@@ -46,7 +58,14 @@ import { addChildRow, removeChildRow, patchChildRow, patchChildGroupsRow, reorde
         </div>
         @if (sellHint()) { <p class="bp-sellhint">{{ sellHint() }}</p> }
       }
-      @if (activeSubs().length) {
+      @if (styleDropdown()) {
+        <!-- Quick Edit: a compact dropdown (None default) instead of the chip row — clicking Options
+             no longer forces the first style, and None backs out to no options (Liam 2026-12-15). -->
+        <div class="mt-3">
+          <app-edit-field label="What options can a customer choose from?" type="select" density="page" [editing]="true"
+                          [options]="styleDropdownOptions()" [value]="styleValue()" (valueChange)="onStylePick($event)" />
+        </div>
+      } @else if (activeSubs().length) {
         <div class="text-sm font-semibold text-text mt-3 mb-1.5">{{ subLead() }}</div>
         <div class="bp-sellsub">
           @for (s of activeSubs(); track s.label) {
@@ -116,6 +135,14 @@ export class SellModeEditorComponent {
   /** When set (quick-view), the primary "How is this sold?" row is hidden and the editor lands on
    *  this primary — the host already made the choice by how it opened the editor (Liam 2026-12-11). */
   readonly forcedPrimary = input<string | null>(null);
+  /** Quick Edit only: render the package STYLE choice as a None-default dropdown (instead of the
+   *  chip row) and don't auto-land on the forced primary — so Options starts at None, not the first
+   *  style, and the editor never shows an empty box (Liam 2026-12-15). */
+  readonly styleDropdown = input<boolean>(false);
+  /** Quick Edit only: a style code to land on ONCE when the editor opens, chosen at the collapsed
+   *  "Options" entry dropdown — so picking a style there opens the editor already on it, no second
+   *  pick. Applied via the editor's own selectSub (Liam 2026-12-15). */
+  readonly landStyle = input<string | null>(null);
 
   // ── Two-way state (OWNED by the host; we mutate through the models) ────────
   readonly packagesMeta = model<PackagesMeta>({ label: 'Package', presentation: 'buttons', select: 'one', soldAs: '' });
@@ -164,15 +191,7 @@ export class SellModeEditorComponent {
   protected readonly sellPrimaries: { key: string; label: string; hint: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; hint?: string }[] }[] = [
     { key: 'single', label: 'Single', hint: 'One offering at one price', code: 'single' },
     { key: 'package', label: 'Options', hint: 'You can offer any number of options and the shopper must pick 1 option', code: 'tiers',
-      subs: [
-        { code: 'tiers', label: 'Package' },
-        { code: 'sizes', label: 'Size' },
-        { code: 'ranks', label: 'Level' },
-        { code: 'colours', label: 'Colour' },
-        { code: 'shapes', label: 'Shape' },
-        { code: 'menu', label: 'Menu' },
-        { code: 'custom', label: 'Custom' },
-      ] },
+      subs: PACKAGE_STYLES },
     { key: 'bundle', label: 'Bundle', hint: 'Pick several items and set their quantities — sold together for one fixed price', code: 'bundle' },
     { key: 'build', label: 'Build', hint: 'Scope a project in phases or objects; cost each one up in its own estimate — the total is their sum', code: 'build' },
     { key: 'venue', label: 'Venue', hint: 'For venues with rooms or areas to book', code: 'spaces',
@@ -276,11 +295,24 @@ export class SellModeEditorComponent {
   private _forcedApplied = false;
   private readonly _landOnForced = effect(() => {
     const fp = this.forcedPrimary();
-    if (!fp || this._forcedApplied) return;
+    // Dropdown mode drives the style itself (None default) — don't auto-land on a forced primary.
+    if (!fp || this._forcedApplied || this.styleDropdown()) return;
     untracked(() => {
       if (this.activePrimary() === fp) { this._forcedApplied = true; return; }
       const p = this.sellPrimaries.find((x) => x.key === fp);
       if (p) { this._forcedApplied = true; this.selectPrimary(p); }
+    });
+  });
+
+  /** Apply the entry dropdown's chosen style ONCE when the editor opens (Quick Edit). */
+  private _landStyleApplied = false;
+  private readonly _applyLandStyle = effect(() => {
+    const code = this.landStyle();
+    if (!code || this._landStyleApplied) return;
+    untracked(() => {
+      this._landStyleApplied = true;
+      const sub = this.packageSubs().find((s) => s.code === code);
+      if (sub) void this.selectSub(sub);
     });
   });
 
@@ -306,6 +338,20 @@ export class SellModeEditorComponent {
       default: return '';
     }
   });
+
+  // ── Style dropdown (Quick Edit) — None + the package styles, driving soldAs directly ──────
+  protected readonly packageSubs = computed(() => this.sellPrimaries.find((p) => p.key === 'package')?.subs ?? []);
+  protected readonly styleDropdownOptions = computed<EditFieldOption[]>(() => [
+    { value: '', label: 'None' },
+    ...this.packageSubs().map((s) => ({ value: s.code, label: s.label })),
+  ]);
+  /** The dropdown's current value — the active package style, or '' (None) when there are no options. */
+  protected readonly styleValue = computed<string>(() => (this.activePrimary() === 'package' ? this.soldAs() : ''));
+  protected onStylePick(code: string): void {
+    if (!code) { void this.applySellMode('single'); return; }   // None → no options
+    const sub = this.packageSubs().find((s) => s.code === code);
+    if (sub) void this.selectSub(sub);
+  }
 
   protected selectPrimary(p: { key: string; code: SellModeCode; subs?: { code: SellModeCode; label: string; select?: 'one' | 'multi'; lock?: boolean; unit?: string; timeUnit?: string; byUnit?: boolean; forceUnit?: boolean }[] }): void {
     const prev = this.pickedPrimary();

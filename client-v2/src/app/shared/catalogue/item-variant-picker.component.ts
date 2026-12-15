@@ -204,6 +204,11 @@ export class ItemVariantPickerComponent {
   readonly variants = input<unknown[]>([]);
   /** Base unit price — the configured price builds on this (+ upcharges). */
   readonly basePrice = input<number | null>(null);
+  /** The parent item's unit basis — children with no unit of their own inherit it for display,
+   *  so a "per day" item shows each option as "£11 per day" (Liam 2026-12-15). */
+  readonly parentUnit = input<string | null>(null);
+  readonly parentTimeUnit = input<string | null>(null);
+  readonly parentServes = input<number | null>(null);
   /** Show the picker's own configured-price line. Off when the host surfaces the
    *  price elsewhere — e.g. Quick View's "Add to ballpark · £…" button (Liam 2026-11-23). */
   readonly showPrice = input<boolean>(true);
@@ -316,7 +321,8 @@ export class ItemVariantPickerComponent {
 
   // pV2-STORE-PACKAGES-01 — real variants, else packages as a single "Package"
   // dimension, so a package item renders through the same picker.
-  private readonly matrix = computed<VariantMatrix | null>(() => variantMatrixFor(this.attributes(), this.variants()));
+  private readonly matrix = computed<VariantMatrix | null>(() => variantMatrixFor(this.attributes(), this.variants(),
+    { unit: this.parentUnit(), timeUnit: this.parentTimeUnit(), serves: this.parentServes() }));
   protected readonly dimensions = computed(() => this.matrix()?.dimensions ?? []);
   /** pV2-STORE-PACKAGES-01 — buyer picks via chips (buttons) or a dropdown (picklist),
    *  per attributes.packages_meta.presentation. Real variants always render as chips. */

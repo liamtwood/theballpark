@@ -156,10 +156,23 @@ function pluralise(word: string): string {
           <div class="bp-caption font-normal text-secondary">Price on request</div>
         }
       </div>
-      @if (showQuickView()) {
-        <button type="button" class="bp-qv-pill mt-2.5" (click)="onQuickView($event)">
-          <lucide-icon name="eye" [size]="13" [strokeWidth]="1.75" /> Quick view
-        </button>
+      <!-- Quick view (browse) + Quick edit (My Shop owner) sit as a pill pair under
+           the price. Quick edit opens the Quick Edit dialog — the SAME action as the
+           manage-row pencil, so when it shows the pencil's inlineEdit branch drops out
+           below to avoid two edit buttons (Liam 2026-12-15). -->
+      @if (showQuickView() || inlineEdit()) {
+        <div class="mt-2.5 flex items-center gap-2">
+          @if (showQuickView()) {
+            <button type="button" class="bp-qv-pill" (click)="onQuickView($event)">
+              <lucide-icon name="eye" [size]="13" [strokeWidth]="1.75" /> Quick view
+            </button>
+          }
+          @if (inlineEdit()) {
+            <button type="button" class="bp-qv-pill" (click)="onEditInline($event)">
+              <lucide-icon name="square-pen" [size]="13" [strokeWidth]="1.75" /> Quick edit
+            </button>
+          }
+        </div>
       }
       @if (canManage() && !quickViewOnly()) {
         <!-- pV2-STORE-01 — owner (or a platform admin on the org's Shop tab, via
@@ -176,11 +189,10 @@ function pluralise(word: string): string {
                My Shop (inlineEdit) opens the Quick Edit dialog instead of routing to the full
                editor page — the full page is still one click away from inside the dialog
                (pV2-STORE-QUICKEDIT-01, Liam 2026-12-11). -->
-          @if (inlineEdit()) {
-            <button type="button" class="bp-item-card__act" title="Edit" aria-label="Edit" (click)="onEditInline($event)">
-              <lucide-icon name="square-pen" [size]="15" />
-            </button>
-          } @else {
+          <!-- Edit pencil only in the NON-inlineEdit manage context (admin org-shop →
+               full editor). On My Shop (inlineEdit) the Quick edit pill above is the
+               edit affordance, so the pencil drops out here (Liam 2026-12-15). -->
+          @if (!inlineEdit()) {
             <a
               [routerLink]="editLink()"
               class="bp-item-card__act"
