@@ -10,12 +10,14 @@ const pool = require('../db/pool');
 const { FavouriteToggleSchema } = require('../schemas/marketplace-suppliers.schema');
 const { withTransaction } = require('../db/with-transaction');
 
-/** GET / — the active org's favourite ids, split by type. */
+/** GET / — the active org's favourite ids, split by type.
+ *  Reads `org_favourites` (the rebuild table; soft-delete via deleted_at — there is no is_active
+ *  column). A live favourite is simply a row with deleted_at IS NULL. */
 router.get('/', async (req, res, next) => {
   try {
     const r = await pool.query(
-      `SELECT type, ref_id FROM favourites
-        WHERE org_id = $1 AND is_active AND deleted_at IS NULL`,
+      `SELECT type, ref_id FROM org_favourites
+        WHERE org_id = $1 AND deleted_at IS NULL`,
       [req.user.org_id]
     );
     res.json({
@@ -25,8 +27,10 @@ router.get('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-/** POST / — TOGGLE for the active org. One transaction: revive-or-flip an
- *  existing row, else insert. Returns the new state { favourited }. */
+/** POST / — TOGGLE for the active org against `org_favourites`. One transaction: the partial
+ *  unique index allows a single LIVE row per (org,type,ref), so prefer the live row (un-favourite
+ *  = soft delete), else revive the most-recent soft-deleted row (re-favourite), else insert.
+ *  `created_by` is NOT NULL on org_favourites, so stamp it from the caller. Returns { favourited }. */
 router.post('/', async (req, res, next) => {
   try {
     const parsed = FavouriteToggleSchema.safeParse(req.body);
@@ -38,24 +42,35 @@ router.post('/', async (req, res, next) => {
     }
     const { type, refId } = parsed.data;
     const orgId = req.user.org_id;
+    const userId = req.user.id;
     const favourited = await withTransaction(async (client) => {
       const existing = await client.query(
-        `SELECT id, is_active FROM favourites
-          WHERE org_id = $1 AND type = $2 AND ref_id = $3 AND deleted_at IS NULL
-          FOR UPDATE`,
+        `SELECT id, deleted_at FROM org_favourites
+          WHERE org_id = $1 AND type = $2 AND ref_id = $3
+          ORDER BY deleted_at NULLS FIRST
+          LIMIT 1 FOR UPDATE`,
         [orgId, type, refId]
       );
       if (existing.rows.length) {
-        const next = !existing.rows[0].is_active;
-        await client.query(`UPDATE favourites SET is_active = $2, updated_at = NOW() WHERE id = $1`, [
-          existing.rows[0].id,
-          next,
-        ]);
-        return next;
+        const row = existing.rows[0];
+        if (row.deleted_at === null) {
+          // currently favourited → un-favourite (soft delete)
+          await client.query(
+            `UPDATE org_favourites SET deleted_at = NOW(), deleted_by = $2 WHERE id = $1`,
+            [row.id, userId]
+          );
+          return false;
+        }
+        // soft-deleted → revive
+        await client.query(
+          `UPDATE org_favourites SET deleted_at = NULL, deleted_by = NULL WHERE id = $1`,
+          [row.id]
+        );
+        return true;
       }
       await client.query(
-        `INSERT INTO favourites (org_id, type, ref_id, is_active) VALUES ($1, $2, $3, true)`,
-        [orgId, type, refId]
+        `INSERT INTO org_favourites (org_id, type, ref_id, created_by) VALUES ($1, $2, $3, $4)`,
+        [orgId, type, refId, userId]
       );
       return true;
     });

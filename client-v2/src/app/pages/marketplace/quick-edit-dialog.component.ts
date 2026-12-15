@@ -25,6 +25,8 @@ import { QuickViewDialogComponent } from './quick-view-dialog.component';
       [canManage]="true"
       [showAdd]="false"
       (patch)="patch.emit($event)"
+      (commit)="commit.emit()"
+      (cancel)="cancel.emit()"
       (close)="close.emit()" />
   `,
 })
@@ -33,4 +35,8 @@ export class QuickEditDialogComponent {
   readonly close = output<void>();
   /** An id-less draft's inline edits (guided create holds them); real items self-persist. */
   readonly patch = output<Record<string, unknown>>();
+  /** Save (keep + close). */
+  readonly commit = output<void>();
+  /** Cancel / dismiss — the host drops a brand-new quick-add draft so it never lingers. */
+  readonly cancel = output<void>();
 }

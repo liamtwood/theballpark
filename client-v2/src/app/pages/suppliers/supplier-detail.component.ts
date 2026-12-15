@@ -12,7 +12,7 @@ import { MarketplaceWorkspaceComponent } from '../marketplace/marketplace-worksp
 import { QuickViewDialogComponent } from '../marketplace/quick-view-dialog.component';
 import { QuickEditDialogComponent } from '../marketplace/quick-edit-dialog.component';
 import { CatalogueItem } from '../../shared/catalogue/catalogue.types';
-import { StoreItemService, StoreItem } from '../../core/store/store-item.service';
+import { StoreItemService, StoreItemWrite } from '../../core/store/store-item.service';
 import { CatalogueGridComponent } from '../../shared/catalogue/catalogue-grid.component';
 import { CategoryStripComponent } from '../../shared/catalogue/category-strip.component';
 import { CategoryInfo, SupplierDetail, SupplierSubcategory } from '../../shared/catalogue/catalogue.types';
@@ -291,8 +291,14 @@ const WHATS_HOT = "What's Hot";
       <app-quick-view-dialog [item]="store.selectedItem()" [showAdd]="false"
         [canManage]="tab() === 'store' && (isOwner() || isPlatformAdmin())"
         (close)="store.selectItem(null)" />
-      <!-- pV2-STORE-QUICKEDIT-01 — the My Shop card's Edit pencil opens this inline editor. -->
-      <app-quick-edit-dialog [item]="editItem()" (close)="editItem.set(null)" />
+      <!-- pV2-STORE-QUICKEDIT-01 — the My Shop card's Edit pencil opens this inline editor.
+           Save keeps; Cancel discards (and a brand-new quick-add draft that's closed untouched is
+           dropped, so an abandoned item never lingers as "Untitled item N", Liam 2026-12-15). -->
+      <app-quick-edit-dialog [item]="editItem()"
+        (patch)="onDraftPatch($event)"
+        (commit)="closeQuickEdit(false)"
+        (cancel)="closeQuickEdit(true)"
+        (close)="closeQuickEdit(true)" />
       <p-toast position="bottom-right" styleClass="bp-toast" />
     } @else if (detail.error()) {
       <div class="bp-page-body"><p class="bp-body-small text-warn">Supplier not found.</p></div>
@@ -321,6 +327,7 @@ export class SupplierDetailComponent {
   protected readonly selection = inject(ItemSelectionStore);
   /** pV2-STORE-QUICKEDIT-01 — the store write client, for quick-add (create a draft). */
   private readonly storeItems = inject(StoreItemService);
+  private readonly messages = inject(MessageService);
   /** The shared bulk bar (hosts the single-item reclassify picker too). */
   protected readonly bulkBar = viewChild(BulkActionBarComponent);
   /** Keep the selection ⊆ the loaded rows (filter change clears stale picks). */
@@ -636,8 +643,54 @@ export class SupplierDetailComponent {
    *  on that item (resolved from the loaded grid). Closing clears it; the dialog itself refreshes
    *  the grid once on close when edits were made. */
   protected readonly editItem = signal<CatalogueItem | null>(null);
+  /** A brand-new quick-add opens as an id-less DRAFT (no row minted) — exactly like the full
+   *  editor, which only creates once the owner gives it a name. The inline edits the owner makes
+   *  arrive as `patch` events and are held here until Save; the row is created on Save, and only
+   *  if it has a name ("no name, no row"). null ⇒ the dialog is editing an EXISTING item, which
+   *  self-persists each edit (so there is nothing to hold and nothing to create on close). */
+  private readonly pendingDraft = signal<Partial<StoreItemWrite> | null>(null);
+  private addCategory: string | null = null;
   protected openQuickEdit(itemId: string): void {
+    this.pendingDraft.set(null);
+    this.addCategory = null;
     this.editItem.set(this.store.items().find((i) => i.id === itemId) ?? null);
+  }
+  /** Hold a brand-new draft's inline edits until Save. The dialog only self-persists items that
+   *  already have an id; an id-less draft emits every change as `patch` (name, description, price,
+   *  photo), which we accumulate into the create body. */
+  protected onDraftPatch(fields: Record<string, unknown>): void {
+    this.pendingDraft.update((d) => ({ ...(d ?? {}), ...(fields as Partial<StoreItemWrite>) }));
+  }
+  /** Close the Quick Edit dialog. For a brand-new add draft, Save (discard=false) creates the row
+   *  from the held fields — but only if it has a name (no name ⇒ no row, same rule as the full
+   *  editor); Cancel / X / click-outside just drops the draft (nothing was minted, nothing to
+   *  delete). An existing item self-persists, so either way we just close and refresh the grid. */
+  protected closeQuickEdit(discard: boolean): void {
+    const draft = this.pendingDraft();
+    const cat = this.addCategory;
+    this.editItem.set(null);
+    this.pendingDraft.set(null);
+    this.addCategory = null;
+    if (draft !== null) {                         // brand-new, id-less add draft
+      const name = String(draft.name ?? '').trim();
+      if (!discard && name && cat) {              // Save + has a name → create the row now
+        this.quickAddBusy.set(true);
+        this.storeItems.create({ ...draft, name, category_id: cat, approval_status: 'draft' }).subscribe({
+          next: () => { this.quickAddBusy.set(false); this.store.reloadItems(); },
+          error: (err: unknown) => {
+            this.quickAddBusy.set(false);
+            // A genuine duplicate name (409) is the only expected failure now the placeholder is
+            // gone — surface it instead of failing silently (never a phantom row).
+            this.messages.add((err as { status?: number })?.status === 409
+              ? { severity: 'warn', summary: 'That name is already taken', detail: `You already have an item called “${name}”. Give this one a different name.`, life: 6000 }
+              : { severity: 'error', summary: 'Could not create the item', detail: 'Please try again.', life: 6000 });
+            this.store.reloadItems();
+          },
+        });
+      }
+      return;                                     // Cancel / no name → nothing minted, drop silently
+    }
+    this.store.reloadItems();                     // existing item self-persisted; reflect edits
   }
 
   /** pV2-STORE-QUICKEDIT-01 (prototype) — quick-add: create a blank draft in the drilled
@@ -650,42 +703,20 @@ export class SupplierDetailComponent {
     if (!sup || this.quickAddBusy()) return;
     const cat = this.newProductParams()['category'] || this.store.items()[0]?.categoryId || this.store.categories()[0]?.id;
     if (!cat) { void this.router.navigate(['/store/items/new'], { queryParams: this.newProductParams() }); return; }
-    this.quickAddBusy.set(true);
-    this.tryQuickAdd(sup, cat, this.nextUntitledName(), 0);
-  }
-  /** Top-level item names are unique per org (items_org_name_uidx), and quick-add can't ask for a
-   *  name up front — so pick the first free "Untitled item [N]" among the shop's known items. A
-   *  hidden draft the grid hasn't loaded can still collide; `tryQuickAdd` retries past that. */
-  private nextUntitledName(seed = 0): string {
-    const taken = new Set(this.store.items().map((i) => (i.name || '').trim().toLowerCase()));
-    const base = 'Untitled item';
-    if (seed === 0 && !taken.has(base.toLowerCase())) return base;
-    for (let n = Math.max(2, seed + 1); n < 9999; n++) {
-      const c = `${base} ${n}`;
-      if (!taken.has(c.toLowerCase())) return c;
-    }
-    return `${base} ${Date.now()}`;                                // last-ditch — always unique
-  }
-  private tryQuickAdd(sup: SupplierDetail, cat: string, name: string, attempt: number): void {
-    this.storeItems.create({ name, category_id: cat, approval_status: 'draft' }).subscribe({
-      next: (created: StoreItem) => {
-        const catName = this.store.categories().find((c) => c.id === cat)?.name ?? null;
-        this.editItem.set({
-          id: created.id, bpin: created.bpin ?? null, name: created.name || name,
-          description: null, installDescription: null, basePrice: null, unit: null, coverUrl: null,
-          categoryId: cat, categoryName: catName,
-          supplierId: sup.id, supplierName: sup.name, supplierCity: sup.city ?? null,
-          ownedByActiveOrg: true, approvalStatus: 'draft', isActive: false,
-        } as CatalogueItem);
-        this.quickAddBusy.set(false);
-      },
-      // name_taken (409) = a draft the grid hasn't loaded owns this name — bump N and retry a few times.
-      error: (err: unknown) => {
-        if ((err as { status?: number })?.status === 409 && attempt < 5) {
-          this.tryQuickAdd(sup, cat, this.nextUntitledName(attempt + 2), attempt + 1);
-        } else { this.quickAddBusy.set(false); }
-      },
-    });
+    // Open a BLANK, id-less draft — no row is minted. The owner names it inline and we create it
+    // on Save (see onDraftPatch / closeQuickEdit). This mirrors the full editor and removes the
+    // old "Untitled item N" placeholder, which collided on the per-org unique name index
+    // (items_org_name_uidx) whenever one already existed off-screen (Liam 2026-12-15).
+    const catName = this.store.categories().find((c) => c.id === cat)?.name ?? null;
+    this.addCategory = cat;
+    this.pendingDraft.set({});
+    this.editItem.set({
+      id: '', bpin: null, name: '',
+      description: null, installDescription: null, basePrice: null, unit: null, coverUrl: null,
+      categoryId: cat, categoryName: catName,
+      supplierId: sup.id, supplierName: sup.name, supplierCity: sup.city ?? null,
+      ownedByActiveOrg: true, approvalStatus: 'draft', isActive: false,
+    } as CatalogueItem);
   }
 
   /** Drill-down rail: the subcategories of the SELECTED macro, sourced from the

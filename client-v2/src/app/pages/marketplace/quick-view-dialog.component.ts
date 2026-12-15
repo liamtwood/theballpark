@@ -20,12 +20,13 @@ import { allVariantImages, variantMatrixFor, childrenOfType, unitLabelFor, hireP
 import { tierUnitPrice } from '@ballpark/line-pricing';
 import { SupplierProfilePaneComponent } from './supplier-profile-pane.component';
 import { AutofocusDirective } from '../../shared/autofocus.directive';
+import { RestoreFocusDirective } from '../../shared/restore-focus.directive';
 import { DrawerComponent } from '../../shared/drawer/drawer.component';
 import { ImagePickerComponent } from '../../shared/image-picker/image-picker.component';
 import { GalleryImage, PickerResult, PickerTab } from '../../core/media/media.types';
 import { VolumeTiersEditorComponent, VolumeTier } from '../../shared/catalogue/volume-tiers-editor.component';
-import { SellModeEditorComponent, PACKAGE_STYLES } from '../store/sell-mode-editor.component';
-import { PackagesMeta } from '../store/sell-modes';
+import { SellModeEditorComponent, PACKAGE_STYLES, seededPackages } from '../store/sell-mode-editor.component';
+import { PackagesMeta, sellModeSeed, SellModeCode } from '../store/sell-modes';
 import { ChildRow } from '../store/item-children-editor.component';
 import { variantRowToChildRow, childRowsToPayload, blankChildRow } from '../store/child-rows.util';
 import { EditFieldComponent, EditFieldOption } from '../../shared/edit-field/edit-field.component';
@@ -82,6 +83,7 @@ type Pane = 'item' | 'supplier';
     EditFieldComponent,
     MarkdownPipe,
     AutofocusDirective,
+    RestoreFocusDirective,
     DrawerComponent,
     ImagePickerComponent,
     VolumeTiersEditorComponent,
@@ -90,6 +92,7 @@ type Pane = 'item' | 'supplier';
   template: `
     <p-dialog
       [visible]="!!item()"
+      [appRestoreFocus]="!!item()"
       (visibleChange)="onVisible($event)"
       styleClass="bp-modal bp-quickview"
       [closable]="true"
@@ -237,31 +240,28 @@ type Pane = 'item' | 'supplier';
                 <!-- RIGHT: all the detail — capped to the image column's height so
                      the image shows in full and the detail scrolls beside it. -->
                 <div class="bp-qv2__side" [style.--qv-side-max.px]="sideMaxH()">
-                  <!-- Name row: the name (h2 / inline input) with the owner edit toggle on the SAME
-                       row — pencil → tick, flipping the parent fields (name, description, cost + units)
-                       into edit mode. Outside that mode they read as plain text with the cost in accent
-                       pink (Liam 2026-12-11). -->
+                  <!-- Name row: for the owner the name is ALWAYS a dashed box (type straight in — no
+                       click-to-reveal, no edit-mode flip); shoppers / preview read it as the heading
+                       (Liam 2026-12-15). -->
                   <div class="bp-qv2__name-row">
-                    @if (inEdit()) {
-                      <input class="bp-qv2__name bp-inline-edit" [appAutofocus]="focusField() === 'name'" [ngModel]="pName()" (ngModelChange)="pName.set($event)"
+                    @if (canInlineEdit()) {
+                      <input class="bp-qv2__name bp-inline-edit" [class.bp-qv2__name-box]="!pName().trim()"
+                             [ngModel]="pName()" (ngModelChange)="pName.set($event)"
                              (blur)="commitName()" (keydown.enter)="commitName()" (keydown.escape)="revertParentField()" aria-label="Product name" placeholder="Name" />
                     } @else {
-                      <h2 class="bp-qv2__name" [style.cursor]="canInlineEdit() ? 'pointer' : null" (click)="enterParentEdit('name')">@if (it.parentName) {<span class="font-normal text-secondary">{{ it.parentName }} — </span>}{{ dName() }}</h2>
-                    }
-                    @if (canInlineEdit() && editMode()) {
-                      <button type="button" class="bp-qv2__done bp-qv2__edit-top" (click)="toggleEditMode()" aria-label="Done editing">
-                        <lucide-icon name="check" [size]="14" />
-                      </button>
+                      <h2 class="bp-qv2__name">@if (it.parentName) {<span class="font-normal text-secondary">{{ it.parentName }} — </span>}{{ dName() }}</h2>
                     }
                   </div>
-                  @if (inEdit()) {
-                    <textarea class="bp-body text-secondary bp-inline-edit mt-1" [appAutofocus]="focusField() === 'description'" [ngModel]="pDesc()" (ngModelChange)="pDesc.set($event)"
-                              (blur)="commitDesc()" (keydown.escape)="revertParentField()" aria-label="Description" placeholder="Add a description"></textarea>
+                  <!-- Description: "+ Add a description" → click expands JUST this textarea; blur
+                       collapses back (to the rendered text if filled, else the add row) (Liam 2026-12-15). -->
+                  @if (editDesc()) {
+                    <textarea class="bp-body text-secondary bp-inline-edit mt-1" appAutofocus [ngModel]="pDesc()" (ngModelChange)="pDesc.set($event)"
+                              (blur)="commitDesc(); editDesc.set(false)" (keydown.escape)="revertParentField(); editDesc.set(false)" aria-label="Description" placeholder="Add a description"></textarea>
                   } @else if (dDescription()) {
                     <div class="bp-md bp-body text-secondary" [style.cursor]="canInlineEdit() ? 'pointer' : null"
-                         (click)="enterParentEdit('description')" [innerHTML]="dDescription() | md"></div>
+                         (click)="openDesc()" [innerHTML]="dDescription() | md"></div>
                   } @else if (canInlineEdit()) {
-                    <button type="button" class="bp-inline-add mt-1" (click)="enterParentEdit('description')">
+                    <button type="button" class="bp-inline-add mt-1" (click)="openDesc()">
                       <lucide-icon name="plus" [size]="13" /> Add a description
                     </button>
                   }
@@ -272,7 +272,7 @@ type Pane = 'item' | 'supplier';
                        field as compact fields (the SAME app-edit-field + item_unit switch the edit page
                        uses, at "drawer" density): each / per guest = none; platter → Serves; time → Time
                        unit. Each persists via the quiet patch. -->
-                  @if (inEdit()) {
+                  @if (editCost()) {
                     <div class="flex items-end gap-2.5 flex-wrap bp-qv2__cost-fields">
                       <app-edit-field class="w-24" label="Cost (£)" type="number" density="drawer" [editing]="true" [value]="dBasePrice() !== null ? (dBasePrice() + '') : ''" (valueChange)="onCost($event)" />
                       <app-edit-field class="w-32" label="Unit" type="select" density="drawer" [options]="unitOptions()" [editing]="true" [value]="dUnit() ?? ''" (valueChange)="onUnit($event)" />
@@ -286,13 +286,13 @@ type Pane = 'item' | 'supplier';
                       }
                     </div>
                   } @else if (dBasePrice() !== null) {
-                    <div class="bp-price-large bp-qv2__cost" [style.cursor]="canInlineEdit() ? 'pointer' : null" (click)="enterParentEdit('cost')">Cost {{ dBasePrice() | currency: 'GBP' : 'symbol' : '1.0-0' }}@if (priceUnitLabelLive(); as u) { <span class="bp-body-small font-normal text-secondary">&nbsp;{{ u }}</span> }</div>
+                    <div class="bp-price-large bp-qv2__cost" [style.cursor]="canInlineEdit() ? 'pointer' : null" (click)="openCost()">Cost {{ dBasePrice() | currency: 'GBP' : 'symbol' : '1.0-0' }}@if (priceUnitLabelLive(); as u) { <span class="bp-body-small font-normal text-secondary">&nbsp;{{ u }}</span> }</div>
                   } @else if (priceUnitLabelLive(); as u) {
                     <!-- No cost set, but the unit still describes the offering (e.g. platter serves 10 →
                          "per 10 guests") — show the unit label alone so the basis is visible (Liam 2026-12-15). -->
-                    <div class="bp-body-small text-secondary bp-qv2__cost" [style.cursor]="canInlineEdit() ? 'pointer' : null" (click)="enterParentEdit('cost')">{{ u }}</div>
+                    <div class="bp-body-small text-secondary bp-qv2__cost" [style.cursor]="canInlineEdit() ? 'pointer' : null" (click)="openCost()">{{ u }}</div>
                   } @else if (canInlineEdit()) {
-                    <button type="button" class="bp-inline-add" (click)="enterParentEdit('cost')">
+                    <button type="button" class="bp-inline-add" (click)="openCost()">
                       <lucide-icon name="plus" [size]="13" /> Add cost
                     </button>
                   }
@@ -378,12 +378,13 @@ type Pane = 'item' | 'supplier';
                         }
                       </div>
                     }
-                  } @else if (optionsOpen()) {
+                  } @else if (canInlineEdit()) {
+                    <!-- No options yet → show the "What options can a customer choose from?" setup card
+                         by DEFAULT (simple + obvious: no collapsed entry dropdown, no Done tick). The
+                         sell editor is hydrated when the dialog opens (see the openOptions effect) so a
+                         first pick saves; picking None keeps the item option-less (Liam 2026-12-15). -->
                     <div class="mt-3">
-                      <div class="flex items-center justify-between">
-                        <span class="bp-qv-spec__label"><lucide-icon name="package" [size]="13" /> Options</span>
-                        <button type="button" class="bp-qv2__done" (click)="doneOptions()" aria-label="Done editing options"><lucide-icon name="check" [size]="14" /></button>
-                      </div>
+                      <span class="bp-qv-spec__label"><lucide-icon name="package" [size]="13" /> Options</span>
                       <!-- The SAME "How is this sold?" widget as the edit page (pV2-STORE-SELLMODE-
                            EXTRACT-01): one component, one copy of code. The quick-view owns the state
                            (signals) and persists on (changed) via quiet saves — no dialog flash. -->
@@ -392,7 +393,6 @@ type Pane = 'item' | 'supplier';
                         [categoryName]="it.categoryName"
                         forcedPrimary="package"
                         [styleDropdown]="true"
-                        [landStyle]="pendingEntryStyle()"
                         currencySuffix=" (£)"
                         [unitOptions]="unitOptions()"
                         [timeUnitOptions]="timeUnitOptions()"
@@ -409,14 +409,6 @@ type Pane = 'item' | 'supplier';
                         [unit]="sellUnit()" (unitChange)="onSellUnit($event)"
                         [timeUnit]="sellTimeUnit()" (timeUnitChange)="onSellTimeUnit($event)"
                         (changed)="onSellChanged()" />
-                    </div>
-                  } @else if (canInlineEdit()) {
-                    <!-- Collapsed entry = a None-default dropdown (Liam 2026-12-15). Picking a style
-                         opens the editor landed on it; None keeps the item option-less. -->
-                    <div class="bp-qv2__opt-entry">
-                      <span class="bp-qv-spec__label"><lucide-icon name="package" [size]="13" /> Options</span>
-                      <app-edit-field class="w-40" type="select" density="drawer" [editing]="true"
-                                      [options]="entryStyleOptions" [value]="''" (valueChange)="pickEntryOption($event)" />
                     </div>
                   }
 
@@ -551,7 +543,18 @@ type Pane = 'item' | 'supplier';
               </div>
             }
           }
-          <button type="button" class="bp-btn--secondary" (click)="requestClose()">Close</button>
+          @if (editable()) {
+            <!-- Owner Quick Edit footer (Liam 2026-12-15): Preview toggles the read-only shopper
+                 view; Cancel discards (the host drops a brand-new quick-add draft so an abandoned
+                 item never lingers); Save keeps + closes (field edits already autosave). -->
+            <button type="button" class="bp-btn--secondary" (click)="togglePreview()">
+              <lucide-icon [name]="previewMode() ? 'pencil' : 'eye'" [size]="15" /> {{ previewMode() ? 'Back to edit' : 'Preview' }}
+            </button>
+            <button type="button" class="bp-btn--secondary" (click)="cancel.emit()">Cancel</button>
+            <button type="button" class="bp-btn--primary" (click)="onSaveClick()">Save</button>
+          } @else {
+            <button type="button" class="bp-btn--secondary" (click)="requestClose()">Close</button>
+          }
           @if (editLineId() && hasCart()) {
             <!-- pV2-ADDONS-02 full edit — reconcile the in-project bundle to the picker's
                  current set (add / remove / qty). Shown only when editing a project line. -->
@@ -626,7 +629,6 @@ type Pane = 'item' | 'supplier';
          while editing (Liam 2026-12-11). */
       .bp-qv2__name-row { display: flex; align-items: center; gap: 0.5rem; }
       .bp-qv2__name-row .bp-qv2__name { flex: 1 1 auto; min-width: 0; }
-      .bp-qv2__edit-top { flex: 0 0 auto; }
       .bp-qv2__edit-pencil { background: transparent; border: 0; cursor: pointer; padding: 0.3rem; color: var(--color-text-secondary); }
       .bp-qv2__edit-pencil:hover { color: var(--theme-accent); }
       /* Read-only cost reads in accent pink (owner view mode + shopper). */
@@ -637,6 +639,10 @@ type Pane = 'item' | 'supplier';
         transition: background 0.12s ease, color 0.12s ease; }
       .bp-qv2__done:hover { background: #2563eb; color: #fff; }
       .bp-inline-add { display: inline-flex; align-items: center; gap: 0.3rem; font-size: var(--text-sm, 0.85rem); color: var(--color-text-secondary); border: 1px dashed var(--color-border, rgba(0,0,0,0.2)); border-radius: 0.5rem; padding: 0.3rem 0.6rem; }
+      /* Name shown as a dashed "box" on an unnamed draft — same affordance as the inline "+ Add …"
+         fields, so a fresh item has an obvious place to type its name (Liam 2026-12-15). */
+      input.bp-qv2__name-box { border: 1px dashed var(--color-border, rgba(0,0,0,0.25)) !important;
+        border-radius: 0.6rem !important; padding: 0.3rem 0.65rem !important; box-sizing: border-box; }
       .bp-inline-add:hover { color: var(--theme-accent); border-color: var(--theme-accent); }
       /* "Add a section" chip under the cost — muted uppercase label, revealed on hover of the
          zone below the price (Liam 2026-12-11). */
@@ -789,6 +795,15 @@ type Pane = 'item' | 'supplier';
         height: auto;
         background: var(--color-fill);
         border-radius: var(--radius-card);
+        /* Centre the icon + label. Must live here (not on Tailwind flex utils in
+           the template): .bp-qv2__hero sets display:block, and this component's
+           unlayered CSS beats Tailwind's layered .flex — so the utilities were
+           dead and the icon pinned top-left (Liam 2026-12-15). */
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
       }
       .bp-qv2__thumbs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
       /* Reserved "add image" placeholder tiles (owner), so the thumb row holds its space. */
@@ -888,55 +903,70 @@ export class QuickViewDialogComponent {
    *  `store.patchFields`; an id-less draft (guided create) emits `patch`. Off = read-only peek. */
   readonly editable = input<boolean>(false);
   readonly patch = output<Record<string, unknown>>();
+  /** Owner Quick Edit footer actions (pV2-STORE-QUICKEDIT-CANCEL-01, Liam 2026-12-15):
+   *  `commit` = Save (keep + close), `cancel` = Cancel (discard — the host drops a brand-new
+   *  quick-add draft so an abandoned item never lingers as "Untitled item N"). `edited` fires on
+   *  the first real change so the host knows a draft is no longer empty (keep it even on a plain X). */
+  readonly commit = output<void>();
+  readonly cancel = output<void>();
   /** Which field is mid-edit, and its live buffer. */
   protected readonly editingField = signal<string | null>(null);
   protected readonly editBuf = signal('');
   /** Optimistic overrides layered over the (host-owned) item until it refreshes; resets
    *  whenever the entry item changes. */
   private readonly localEdits = linkedSignal<Record<string, unknown>>(() => { this.item(); return {}; });
-  /** Inline edit is allowed only on an editable surface AND for the active org's own item. */
-  protected readonly canInlineEdit = computed(() => this.editable() && !!this.displayItem()?.ownedByActiveOrg);
-  /** Owner edit mode — the pencil / tick toggle (top-right) flips the header fields (name,
-   *  description, cost + units) between the read-only view and editable fields. Resets whenever
-   *  the entry item changes, same as localEdits (Liam 2026-12-11). */
-  protected readonly editMode = linkedSignal<boolean>(() => {
-    // Every item — empty or filled — opens in the clean preview with "+ Add …" rows; the owner
-    // clicks any field to drop into edit (enterParentEdit). Opening straight into the bare edit
-    // fields looked messy for a fresh item (Liam 2026-12-15). Keyed to item identity only (NOT
-    // displayItem/localEdits) so saving a field never flips the mode.
-    void this.item();                                   // reset to preview on each item
-    return false;
-  });
-  protected readonly inEdit = computed(() => this.canInlineEdit() && this.editMode());
-  protected toggleEditMode(): void {
-    if (!this.canInlineEdit()) return;
-    this.editingField.set(null);          // drop any mid-edit inline buffer
-    if (this.editMode()) { this.commitName(); this.commitDesc(); }   // flush before leaving — don't rely on blur
-    this.editMode.update((v) => !v);
+  /** Preview toggle (owner Quick Edit) — flips the whole surface to the READ-ONLY shopper Quick
+   *  View so the owner can see exactly what a buyer sees, then back to edit (Liam 2026-12-15). */
+  protected readonly previewMode = signal(false);
+  protected togglePreview(): void {
+    this.commitName(); this.commitDesc();                         // flush — the fields tear down on toggle (no-op if clean)
+    this.editDesc.set(false); this.editCost.set(false);
+    this.previewMode.set(!this.previewMode());
   }
+  /** Save — flush any in-progress field (closing skips the input's blur), then keep + close. */
+  protected async onSaveClick(): Promise<void> {
+    this.commitName(); this.commitDesc();                         // flush name + any open description (no-op if clean)
+    // Flush any pending (debounced) Options save before closing — there's no "Done" tick on the
+    // Options panel any more, so Save is what commits a just-picked style (Liam 2026-12-15).
+    if (this.sellSaveTimer) { clearTimeout(this.sellSaveTimer); this.sellSaveTimer = null; }
+    if (this.sellDirty && this.sellHydrated) { await this.flushSell(); }
+    this.commit.emit();
+  }
+  /** Inline edit is allowed only on an editable surface AND for the active org's own item — and not
+   *  while previewing (the toggle renders the read-only view through the same read paths). */
+  protected readonly canInlineEdit = computed(() => this.editable() && !this.previewMode() && !!this.displayItem()?.ownedByActiveOrg);
+  // ── Per-section expand (Liam 2026-12-15): a conventional form, not a whole-surface edit flip.
+  //    The NAME is always a box for the owner; DESCRIPTION and COST are compact "+ Add …" affordances
+  //    that expand INDEPENDENTLY on click (only the section you touched opens) and collapse back on
+  //    blur. Both reset when the entry item changes, same as localEdits — so reopening a filled item
+  //    shows its summary, not the open fields.
+  protected readonly editDesc = linkedSignal<boolean>(() => { void this.item(); return false; });
+  protected readonly editCost = linkedSignal<boolean>(() => { void this.item(); return false; });
   protected readonly dName = computed(() => (this.localEdits()['name'] as string | undefined) ?? this.displayItem()?.name ?? '');
   protected readonly dDescription = computed<string | null>(() => (this.localEdits()['description'] as string | null | undefined) ?? this.displayItem()?.description ?? null);
   protected readonly dBasePrice = computed<number | null>(() => {
     const o = this.localEdits()['base_price'];
     return o !== undefined ? (o as number | null) : (this.displayItem()?.basePrice ?? null);
   });
-
-  // ── Parent header edit — no pencil: clicking ANY field flips the whole header to editable/blue,
-  //    all fields at once; the ✓ (or a filled item's preview) returns to the read view (Liam 2026-12-15).
-  /** Which field was clicked, so only THAT one takes the caret when they all render editable. */
-  protected readonly focusField = signal<'name' | 'description' | null>(null);
-  /** Live buffers for the always-editable name + description (shown blue together in edit mode). */
+  /** Live buffers for the name box + the (expandable) description field. */
   protected readonly pName = linkedSignal(() => this.dName());
   protected readonly pDesc = linkedSignal<string>(() => this.dDescription() ?? '');
   /** Bumped to tell the picker to close any open chip edit — only one zone edits at a time. */
   protected readonly closeChildEditSeq = signal(0);
-  /** Click a parent field → edit mode ON (all fields blue); focus the clicked text field, and close
-   *  any option chip that was mid-edit so there's never two edit zones at once (Liam 2026-12-15). */
-  protected enterParentEdit(field: 'name' | 'description' | 'cost'): void {
+  /** Expand the description field (seed the buffer from the saved value); close any option chip edit
+   *  so there's never two edit zones at once (Liam 2026-12-15). */
+  protected openDesc(): void {
     if (!this.canInlineEdit()) return;
     this.closeChildEditSeq.update((n) => n + 1);
-    this.focusField.set(field === 'cost' ? null : field);
-    this.editMode.set(true);
+    this.pDesc.set(this.dDescription() ?? '');
+    this.editDesc.set(true);
+  }
+  /** Expand the cost + unit fields. Stays open until the item is reopened — the Unit dropdown renders
+   *  its options outside this box, so collapse-on-blur would close it as you pick (Liam 2026-12-15). */
+  protected openCost(): void {
+    if (!this.canInlineEdit()) return;
+    this.closeChildEditSeq.update((n) => n + 1);
+    this.editCost.set(true);
   }
   protected commitName(): void {
     const raw = this.pName().trim();
@@ -1268,12 +1298,24 @@ export class QuickViewDialogComponent {
     { value: '', label: 'None' },
     ...PACKAGE_STYLES.map((s) => ({ value: s.code, label: s.label })),
   ];
-  /** The style the entry dropdown picked — passed to the editor so it lands there once on open. */
-  protected readonly pendingEntryStyle = signal<string | null>(null);
+  /** Pick a style at the collapsed "Options" entry → open the editor ALREADY on that style. We seed
+   *  the host's own sell state here (the one shared `seededPackages` + `sellModeSeed` the editor uses),
+   *  rather than hand a code to the editor to apply after mount — the post-mount handshake raced and
+   *  sometimes left the editor blank ("tried several times", Liam 2026-12-15). Synchronous = reliable. */
   protected async pickEntryOption(code: string): Promise<void> {
     if (!code) return;                       // None → stay collapsed, no options
-    this.pendingEntryStyle.set(code);
-    await this.openOptions();                // hydrate + open; the editor applies pendingEntryStyle once
+    await this.openOptions();                // hydrate (fetch any existing rows — none for a fresh item)
+    const sc = code as SellModeCode;
+    const seed = sellModeSeed(sc);
+    this.sellPackagesMeta.set({ ...seed.meta, soldAs: sc });
+    this.sellPackages.set(seededPackages(sc));
+    this.sellSelectedPackage.set(0);
+    // The entry dropdown only shows when the item has NO options yet, so there is nothing to wipe —
+    // force the hydrated flag so the picked style persists even if the (empty) variant fetch errored,
+    // otherwise onSellChanged's guard silently dropped it ("options doesn't save", Liam 2026-12-15).
+    this.sellHydrated = true;
+    this.sellDirty = true;
+    this.onSellChanged();                    // debounced persist + reflect the new options in the dialog
   }
   /** The group label the owner's OPTION header shows — the saved packages_meta.label (e.g. "Package"),
    *  with any optimistic sell-editor change layered over it; falls back to "Options" (Liam 2026-12-11). */
@@ -1329,23 +1371,6 @@ export class QuickViewDialogComponent {
     }
     this.optionsOpen.set(true);
   }
-  protected doneOptions(): void {
-    // Persist the choice on Done — cancel any pending debounce and flush now, so the save doesn't
-    // depend on a timer still being in flight. Only when a real change was made AND the editor
-    // hydrated: a failed fetch left the grids empty, and saving that would WIPE the real options
-    // (Liam 2026-12-11).
-    if (this.sellSaveTimer) { clearTimeout(this.sellSaveTimer); this.sellSaveTimer = null; }
-    if (this.sellDirty && this.sellHydrated) {
-      void this.flushSell();
-      // Reflect the saved options in the dialog right away — the read-model's `children` only
-      // refreshes when the grid reloads on close, so without this the option buttons didn't appear
-      // until a close + reopen (Liam 2026-12-11).
-      const id = this.displayItem()?.id;
-      if (id) this.refreshLocalChildren(id);
-    }
-    this.optionsOpen.set(false);
-    this.pendingEntryStyle.set(null);
-  }
   /** An edited option row → the read-model child shape, so the picker can render it immediately. */
   private sellRowToChild(p: ChildRow, type: string): VariantChild {
     return {
@@ -1366,7 +1391,7 @@ export class QuickViewDialogComponent {
   /** Any selector change → optimistically reflect packages_meta (so the pills/cost update in place)
    *  and schedule a debounced persist. */
   private sellSaveTimer: ReturnType<typeof setTimeout> | null = null;
-  /** A real selector change was made this session (gates the save — see doneOptions). */
+  /** A real selector change was made this session (gates the save — see onSaveClick). */
   private sellDirty = false;
   /** The child grids were successfully loaded from the server (or it's a draft) — only then is it
    *  safe to persist them; a failed fetch would otherwise save empty and wipe the options. */
@@ -1448,9 +1473,10 @@ export class QuickViewDialogComponent {
   /** The chip's Edit button opened — seed the description buffer and switch the panel into the
    *  option's edit mode (description textarea blue; image column scoped to this option). */
   protected onOptionEditStart(value: string): void {
-    // One edit zone at a time — opening a child edit commits + closes the parent header edit
-    // (no two blue ✓ at once) (Liam 2026-12-15).
-    if (this.editMode()) { this.commitName(); this.commitDesc(); this.editMode.set(false); }
+    // One edit zone at a time — opening a child edit commits + collapses the parent sections
+    // (Liam 2026-12-15).
+    this.commitName(); this.commitDesc();
+    this.editDesc.set(false); this.editCost.set(false);
     this.optionEditing.set(value);
     // Seed from the child looked up by value — NOT selectedChild(), which flows through an async
     // selectionChange→chosenCombo hop and is still stale at edit-start (Liam 2026-12-15).
@@ -1940,13 +1966,21 @@ export class QuickViewDialogComponent {
       this.installOptIn.set(atEntry ? this.initialInstalled() : false);
       // Reset the owner sell/child-edit state so option rows + edits never leak across items.
       this.optionsOpen.set(false);
-      this.pendingEntryStyle.set(null);
       this.optionEditing.set(null);
       this.imageTarget.set(null);
       this.sellHydrated = false;
       this.sellDirty = false;
       this.sellPackages.set([]);
       this.sellBundleParts.set([]);
+    });
+
+    // Owner Quick Edit shows the Options setup card by default, so hydrate the sell editor when the
+    // dialog opens on an editable OWN item — fetches existing option rows (a no-options item just
+    // lands empty, with sellHydrated set, so a first pick can save). Keyed to the shown item's
+    // identity so it runs once per open, NOT on every option edit (Liam 2026-12-15).
+    effect(() => {
+      const it = this.displayItem();
+      if (it && this.editable() && it.ownedByActiveOrg) void this.openOptions();
     });
 
     // Track the active pane's height (ResizeObserver → auto-height the sliding track).
@@ -2026,7 +2060,7 @@ export class QuickViewDialogComponent {
    *  row ("edit doesn't show until I refresh", Liam 2026-12-15). */
   protected requestClose(): void {
     // Flush any in-progress parent edit — closing tears the input down without a blur (Liam 2026-12-15).
-    if (this.inEdit()) { this.commitName(); this.commitDesc(); }
+    this.commitName(); this.commitDesc();
     if (this.editsMade) { this.catalogue.invalidate(); this.editsMade = false; }
     this.close.emit();
   }
