@@ -46,11 +46,9 @@ interface ItemForm {
   name: string;
   category_id: string;
   subcategory_id: string;      // the DEEPEST chosen node (subcat or sub-subcat)
-  unit: string;                // item_unit code (each / per_guest / platter / time / size / capacity)
+  unit: string;                // item_unit code (each / per_guest / platter / time)
   serves: string;              // v0.2.0 unit-driven: pack size when unit = platter
   time_unit: string;           // v0.2.0 unit-driven: time granularity (time_unit codelist) when unit = time
-  size: string;                // v0.2.0 unit-driven: descriptive size (→ attributes.size) when unit = size
-  capacity: string;            // pV2-STORE-PACKAGES-01: max capacity guests (→ attributes.capacity) when unit = capacity
   base_price: string;          // "Ballpark cost"
   install_cost: string;        // installation cost (separate line)
   install_unit: string;        // how install_cost applies (per_item/order/percentage)
@@ -266,7 +264,7 @@ const WHATS_HOT = "What's Hot";
                     </div>
                     }
                     <app-edit-field class="w-44" label="Unit" type="select" density="page" [options]="unitOptions()" [editing]="editing()" [value]="form().unit" (valueChange)="onUnitChange($event)" />
-                    <!-- The unit-driven field: Serves (platter) / Time unit (time) / Size (size).
+                    <!-- The unit-driven field: Serves (platter) / Time unit (time).
                          Exactly one, or none for each/per_guest. -->
                     @switch (form().unit) {
                       @case ('platter') {
@@ -274,12 +272,6 @@ const WHATS_HOT = "What's Hot";
                       }
                       @case ('time') {
                         <app-edit-field class="w-44" label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="editing()" [value]="form().time_unit" (valueChange)="patch({ time_unit: $event })" />
-                      }
-                      @case ('size') {
-                        <app-edit-field class="w-44" label="Size" type="select" density="page" [options]="sizeOptions()" [editing]="editing()" [value]="form().size" (valueChange)="patch({ size: $event })" />
-                      }
-                      @case ('capacity') {
-                        <app-edit-field class="w-52" label="Max capacity (guests)" type="number" density="page" [editing]="editing()" [value]="form().capacity" (valueChange)="patch({ capacity: $event })" />
                       }
                     }
                   </div>
@@ -576,12 +568,6 @@ const WHATS_HOT = "What's Hot";
                     @case ('time') {
                       <app-edit-field class="w-44" label="Time unit" type="select" density="page" [options]="timeUnitOptions()" [editing]="editing()" [value]="form().time_unit" (valueChange)="patch({ time_unit: $event })" />
                     }
-                    @case ('size') {
-                      <app-edit-field class="w-44" label="Size" type="select" density="page" [options]="sizeOptions()" [editing]="editing()" [value]="form().size" (valueChange)="patch({ size: $event })" />
-                    }
-                    @case ('capacity') {
-                      <app-edit-field class="w-52" label="Max capacity (guests)" type="number" density="page" [editing]="editing()" [value]="form().capacity" (valueChange)="patch({ capacity: $event })" />
-                    }
                   }
                 </div>
               </div>
@@ -609,7 +595,7 @@ const WHATS_HOT = "What's Hot";
                   [timeUnitOptions]="timeUnitOptions()"
                   [sizeOptions]="sizeOptions()"
                   (selectRow)="selectedSpace.set($event)"
-                  (add)="addChild(spaces, selectedSpace, 'capacity')"
+                  (add)="addChild(spaces, selectedSpace, '')"
                   (remove)="removeChild(spaces, selectedSpace, $event)"
                   (patchRow)="patchChild(spaces, selectedSpace(), $event.key, $event.value)"
                   (patchAt)="patchChild(spaces, $event.index, $event.key, $event.value)"
@@ -671,7 +657,7 @@ const WHATS_HOT = "What's Hot";
                   [timeUnitOptions]="timeUnitOptions()"
                   [sizeOptions]="sizeOptions()"
                   (selectRow)="selectedPackage.set($event)"
-                  (add)="addChild(packages, selectedPackage, soldAs() === 'spaces' ? 'capacity' : (form().unit || ''))"
+                  (add)="addChild(packages, selectedPackage, form().unit || '')"
                   (remove)="removeChild(packages, selectedPackage, $event)"
                   (patchRow)="patchChild(packages, selectedPackage(), $event.key, $event.value)"
                   (patchAt)="patchChild(packages, $event.index, $event.key, $event.value)"
@@ -1176,7 +1162,7 @@ export class ItemEditComponent {
   protected readonly deleting = signal(false);
 
   protected readonly form = signal<ItemForm>({
-    name: '', category_id: '', subcategory_id: '', unit: '', serves: '', time_unit: '', size: '', capacity: '', base_price: '', install_cost: '', install_unit: '',
+    name: '', category_id: '', subcategory_id: '', unit: '', serves: '', time_unit: '', base_price: '', install_cost: '', install_unit: '',
     install_description: '', location_coverage: '', lead_time_days: '', description: '', tier: '', tags: [],
   });
   protected readonly imageUrl = signal<string | null>(null);
@@ -1717,8 +1703,6 @@ export class ItemEditComponent {
         unit: item.unit ?? '',
         serves: item.serves != null ? String(item.serves) : '',
         time_unit: item.time_unit ?? '',
-        size: ((item.attributes as Record<string, unknown> | null)?.['size'] as string) ?? '',
-        capacity: (() => { const c = (item.attributes as Record<string, unknown> | null)?.['capacity']; return c == null ? '' : String(c); })(),
         base_price: base != null ? String(base) : '',
         install_cost: install != null ? String(install) : '',
         install_unit: item.install_unit ?? '',
@@ -2118,12 +2102,6 @@ export class ItemEditComponent {
         // pV2-ADDONS-01 — the add-on group config (label + presentation + selection), so
         // the buyer quick-view renders add-ons with the supplier's wording.
         ...(this.addons().some((a) => a.name.trim() !== '') ? { addons_meta: this.addonsMeta() } : {}),
-        // v0.2.0 unit-driven: size is a descriptive label living in attributes
-        // (never a column — item_unit.meta.needs = 'size'). Only when unit = size.
-        ...(f.unit === 'size' && f.size ? { size: f.size } : {}),
-        // pV2-STORE-PACKAGES-01 — max capacity (guests) lives in attributes (like size),
-        // never a column. Only when unit = capacity.
-        ...(f.unit === 'capacity' && f.capacity !== '' ? { capacity: Number(f.capacity) } : {}),
       },
       ...(status === 'approved' ? {} : { approval_status: status }),
     };

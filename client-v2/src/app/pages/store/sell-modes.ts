@@ -59,7 +59,7 @@ export interface SellModeRow { name: string; color?: string; }
 export interface SellModeSeed {
   meta: { label: string; presentation: 'buttons' | 'picklist'; select: 'one' | 'multi' };
   rows: SellModeRow[];
-  /** Default unit for seeded rows (spaces → capacity); '' leaves it unset. */
+  /** Default unit for seeded rows; '' leaves it unset (the usual case). */
   rowUnit: string;
 }
 
@@ -120,7 +120,7 @@ export function sellModeSeed(code: SellModeCode): SellModeSeed {
     case 'spaces':
       // pV2-STORE-SPACES-01 — rooms/areas are a multi-pick CART group (type='space'), so a
       // buyer can book several; authored in their own grid, not the variant/packages one.
-      return { meta: { label: 'Space', presentation: 'picklist', select: 'multi' }, rows: [], rowUnit: 'capacity' };
+      return { meta: { label: 'Space', presentation: 'picklist', select: 'multi' }, rows: [], rowUnit: '' };
     case 'volume':
       // One price + volume up top; free-pick options (no per-option cost).
       return { meta: { label: 'Option', presentation: 'buttons', select: 'one' }, rows: [], rowUnit: '' };

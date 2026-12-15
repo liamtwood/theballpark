@@ -132,9 +132,6 @@ const NEW_VALUES = {
   item_unit: [
     { code: 'per_guest', label: 'Per Guest', sort: 10, def: false, meta: { needs: null } },
     { code: 'time',      label: 'Time',      sort: 11, def: false, meta: { needs: 'time' } },
-    { code: 'size',      label: 'Size',      sort: 12, def: false, meta: { needs: 'size' } },
-    // pV2-STORE-PACKAGES-01 — venues/spaces: max capacity (guests) → attributes.capacity.
-    { code: 'capacity',  label: 'Capacity',  sort: 13, def: false, meta: { needs: 'capacity' } },
   ],
   // Time granularity now lives only here (item_unit keeps a single 'time'
   // value). Add week/night — surfaced by the unit re-point migration.
@@ -233,25 +230,26 @@ async function seedCodelists(client) {
     );
   }
 
-  // pV2-STORE-IMPORT-01 Phase 0 — item_unit pruned to 5 (each, per_guest,
-  // platter, time, size). Reactivate the kept 5 (platter was inactive), set
+  // pV2-STORE-IMPORT-01 Phase 0 — item_unit pruned to 4 (each, per_guest,
+  // platter, time). Reactivate the kept 4 (platter was inactive), set
   // meta.needs + auto_fill_field on each, and deactivate every other value (rows
   // kept; the data migration re-points items.unit). ON CONFLICT DO NOTHING never
   // updates, so these are explicit idempotent UPDATEs.
-  //   meta.needs      = which item-edit field the unit shows (serves/time/size).
+  //   (size + capacity units retired 2026-12-15, "ill-conceived" — size was a
+  //    descriptor not a unit, capacity only ever propped up venue Spaces; no live
+  //    data used either. The NOT IN prune below deactivates them.)
+  //   meta.needs      = which item-edit field the unit shows (serves/time).
   //   auto_fill_field = the QUANTITY-01 quote-time default quantity (a DIFFERENT
   //     concern that COEXISTS with needs): per_guest→guest_count, time→
   //     duration_days. The data migration re-points head→per_guest and day→time,
   //     so these MUST carry the auto_fill the now-inactive head/day used to, or
   //     defaultQuantity() falls back to 1. platter uses the serves branch;
-  //     each/size default to qty 1 → auto_fill null.
+  //     each defaults to qty 1 → auto_fill null.
   const ITEM_UNIT_CFG = {
     each:      { needs: null,       autoFill: null },
     per_guest: { needs: null,       autoFill: 'guest_count' },
     platter:   { needs: 'serves',   autoFill: null },
     time:      { needs: 'time',     autoFill: 'duration_days' },
-    size:      { needs: 'size',     autoFill: null },
-    capacity:  { needs: 'capacity', autoFill: null },
   };
   for (const [code, cfg] of Object.entries(ITEM_UNIT_CFG)) {
     await client.query(
@@ -268,7 +266,7 @@ async function seedCodelists(client) {
     `UPDATE shared.reference_codelist_values
         SET is_active = false, updated_at = NOW()
       WHERE list_name = 'item_unit'
-        AND code NOT IN ('each', 'per_guest', 'platter', 'time', 'size', 'capacity')
+        AND code NOT IN ('each', 'per_guest', 'platter', 'time')
         AND is_active = true`
   );
   // item_time_unit is the live time-granularity list again (day/week/night for

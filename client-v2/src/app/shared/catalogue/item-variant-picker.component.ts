@@ -136,8 +136,11 @@ export interface VariantSelection { values: Record<string, string>; price: numbe
       .bp-variant-chip__edit, .bp-variant-chip__edit:focus, .bp-variant-chip__edit:focus-visible {
         font: inherit; background: transparent; border: 0; border-radius: 0; padding: 0; margin: 0;
         outline: none; box-shadow: none; appearance: none; -webkit-appearance: none;
-        color: #2563eb; -webkit-text-fill-color: #2563eb; caret-color: #2563eb; width: 8ch; }
-      .bp-variant-chip__edit--price { width: 5ch; }
+        color: #2563eb; -webkit-text-fill-color: #2563eb; caret-color: #2563eb;
+        /* Size the name input to its text so a chip doesn't resize when it flips into edit
+           (the display span hugs the text; a fixed width made it jump — Liam 2026-12-11). */
+        field-sizing: content; min-width: 2ch; max-width: 14ch; }
+      .bp-variant-chip__edit--price { width: 5ch; min-width: 5ch; }
       .bp-variant-chip__edit::-webkit-outer-spin-button, .bp-variant-chip__edit::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
       /* The hover edit / done button, bottom-right of the chip. */
       .bp-variant-chip__editbtn {

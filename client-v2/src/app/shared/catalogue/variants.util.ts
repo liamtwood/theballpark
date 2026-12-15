@@ -38,15 +38,13 @@ export interface VariantValue {
  *  (each) unit. Shared by the item's "From £…" line and each variant/add-on/space price.
  *  NB: a cross-surface standardisation (one suffix system everywhere, Liam's mapping) is
  *  BACKLOGGED — see Backlog.md "Unit-suffix standardisation". */
-export function unitLabelFor(unit?: string | null, timeUnit?: string | null, serves?: number | null, capacity?: number | null): string {
+export function unitLabelFor(unit?: string | null, timeUnit?: string | null, serves?: number | null, _capacity?: number | null): string {
   switch (unit) {
     case 'time':      return timeUnit === 'standard' ? '' // standard hire → window label (hirePeriodLabel), not "per …"
                            : timeUnit ? `per ${timeUnit.replace(/_/g, ' ')}` : 'per use';
     case 'platter':   return serves != null ? `per ${serves} guests` : 'per platter';
     case 'per_guest': return 'per guest';
     case 'each':      return ''; // the default unit — no suffix
-    case 'size':      return 'per item';
-    case 'capacity':  return capacity != null ? `(Max ${capacity})` : 'per space';
     default:          return unit ? `per ${unit.replace(/_/g, ' ')}` : '';
   }
 }

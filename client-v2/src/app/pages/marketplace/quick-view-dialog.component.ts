@@ -234,40 +234,62 @@ type Pane = 'item' | 'supplier';
                 <!-- RIGHT: all the detail — capped to the image column's height so
                      the image shows in full and the detail scrolls beside it. -->
                 <div class="bp-qv2__side" [style.--qv-side-max.px]="sideMaxH()">
-                  <!-- Name + description + cost are inline-editable in place: click → the text
-                       turns blue (same font, no box), blur saves (Liam 2026-12-11). -->
-                  @if (editingField() === 'name') {
-                    <input class="bp-qv2__name bp-inline-edit" appAutofocus [ngModel]="editBuf()" (ngModelChange)="editBuf.set($event)"
-                           (blur)="commitEdit()" (keydown.enter)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="Product name" />
-                  } @else {
-                    <h2 class="bp-qv2__name" [style.cursor]="canInlineEdit() ? 'text' : null" (click)="canInlineEdit() && startEdit('name')">@if (it.parentName) {<span class="font-normal text-secondary">{{ it.parentName }} — </span>}{{ dName() }}</h2>
-                  }
-                  @if (editingField() === 'description') {
+                  <!-- Name row: the name (h2 / inline input) with the owner edit toggle on the SAME
+                       row — pencil → tick, flipping the parent fields (name, description, cost + units)
+                       into edit mode. Outside that mode they read as plain text with the cost in accent
+                       pink (Liam 2026-12-11). -->
+                  <div class="bp-qv2__name-row">
+                    @if (inEdit() && editingField() === 'name') {
+                      <input class="bp-qv2__name bp-inline-edit" appAutofocus [ngModel]="editBuf()" (ngModelChange)="editBuf.set($event)"
+                             (blur)="commitEdit()" (keydown.enter)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="Product name" />
+                    } @else {
+                      <h2 class="bp-qv2__name" [style.cursor]="inEdit() ? 'text' : null" (click)="inEdit() && startEdit('name')">@if (it.parentName) {<span class="font-normal text-secondary">{{ it.parentName }} — </span>}{{ dName() }}</h2>
+                    }
+                    @if (canInlineEdit()) {
+                      @if (editMode()) {
+                        <button type="button" class="bp-qv2__done bp-qv2__edit-top" (click)="toggleEditMode()" aria-label="Done editing">
+                          <lucide-icon name="check" [size]="14" />
+                        </button>
+                      } @else {
+                        <button type="button" class="bp-qv2__edit-pencil bp-qv2__edit-top" (click)="toggleEditMode()" aria-label="Edit details">
+                          <lucide-icon name="pencil" [size]="12" class="text-muted" />
+                        </button>
+                      }
+                    }
+                  </div>
+                  @if (inEdit() && editingField() === 'description') {
                     <textarea class="bp-body text-secondary bp-inline-edit mt-1" appAutofocus [ngModel]="editBuf()" (ngModelChange)="editBuf.set($event)"
                               (blur)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="Description"></textarea>
                   } @else if (dDescription()) {
-                    <div class="bp-md bp-body text-secondary" [style.cursor]="canInlineEdit() ? 'text' : null"
-                         (click)="canInlineEdit() && startEdit('description')" [innerHTML]="dDescription() | md"></div>
-                  } @else if (canInlineEdit()) {
+                    <div class="bp-md bp-body text-secondary" [style.cursor]="inEdit() ? 'text' : null"
+                         (click)="inEdit() && startEdit('description')" [innerHTML]="dDescription() | md"></div>
+                  } @else if (inEdit()) {
                     <button type="button" class="bp-inline-add mt-1" (click)="startEdit('description')">
                       <lucide-icon name="pencil" [size]="13" /> Add a description
                     </button>
                   }
                   <!-- Optional services now live in their own section slot below (Liam 2026-12-11) —
                        inline-editable for the owner, opt-in for the shopper. -->
-                  <!-- Standing base price hides whenever the item has a variant picker
-                       (Liam 2026-11-24): the variant buttons carry no price (showPrice
-                       false) and the configured price rides the Add-to-ballpark CTA, so a
-                       "From £X" up top is misleading. Non-variant items still show it. -->
-                  @if (!hasVariantDims()) {
-                    @if (editingField() === 'price') {
-                      <div class="bp-price-large">Cost £<input class="bp-inline-edit bp-price-input" appAutofocus type="text" inputmode="decimal"
-                            [ngModel]="editBuf()" (ngModelChange)="editBuf.set($event)" (blur)="commitEdit()" (keydown.enter)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="Cost" /></div>
-                    } @else if (dBasePrice() !== null) {
-                      <div class="bp-price-large" [style.cursor]="canInlineEdit() ? 'text' : null" (click)="canInlineEdit() && startEdit('price')">Cost {{ dBasePrice() | currency: 'GBP' : 'symbol' : '1.0-0' }}@if (priceUnitLabel(it); as u) { <span class="bp-body-small font-normal text-secondary">&nbsp;{{ u }}</span> }</div>
-                    } @else if (canInlineEdit()) {
-                      <div class="bp-price-large text-muted" style="cursor:text" (click)="startEdit('price')">Cost £</div>
-                    }
+                  <!-- Base cost is ALWAYS shown now — variant items included (Liam 2026-12-11 removed
+                       the old hasVariantDims hide "for now"). Edit mode: Cost + Unit + the unit-driven
+                       field as compact fields (the SAME app-edit-field + item_unit switch the edit page
+                       uses, at "drawer" density): each / per guest = none; platter → Serves; time → Time
+                       unit. Each persists via the quiet patch. -->
+                  @if (inEdit()) {
+                    <div class="flex items-end gap-2.5 flex-wrap">
+                      <app-edit-field class="w-24" label="Cost (£)" type="number" density="drawer" [editing]="true" [value]="dBasePrice() !== null ? (dBasePrice() + '') : ''" (valueChange)="onCost($event)" />
+                      <app-edit-field class="w-32" label="Unit" type="select" density="drawer" [options]="unitOptions()" [editing]="true" [value]="dUnit() ?? ''" (valueChange)="onUnit($event)" />
+                      @switch (dUnit()) {
+                        @case ('platter') {
+                          <app-edit-field class="w-24" label="Serves" type="number" density="drawer" [editing]="true" [value]="dServes() !== null ? (dServes() + '') : ''" (valueChange)="onServes($event)" />
+                        }
+                        @case ('time') {
+                          <app-edit-field class="w-32" label="Time unit" type="select" density="drawer" [options]="timeUnitOptions()" [editing]="true" [value]="dTimeUnit() ?? ''" (valueChange)="onTimeUnit($event)" />
+                        }
+                      }
+                    </div>
+                  } @else if (dBasePrice() !== null) {
+                    <div class="bp-price-large bp-qv2__cost">Cost {{ dBasePrice() | currency: 'GBP' : 'symbol' : '1.0-0' }}@if (priceUnitLabelLive(); as u) { <span class="bp-body-small font-normal text-secondary">&nbsp;{{ u }}</span> }</div>
                   }
                   <!-- ── Product sections — FIXED slots, in display order (Liam 2026-12-11): optional
                        services, options, then volume pricing. Each shows a "+" add row while empty
@@ -415,11 +437,11 @@ type Pane = 'item' | 'supplier';
                     }
                   }
 
-                  <!-- VOLUME PRICING — only offered when there are NO options: the package chips carry
-                       their own prices, so quantity bands don't apply (if we have options we don't have
-                       volume pricing — Liam 2026-12-11). Editor when open, tier card + pencil when set,
-                       "+ Volume pricing" row while empty. -->
-                  @if (!hasVariantDims()) {
+                  <!-- VOLUME PRICING — a quantity discount, INDEPENDENT of options: it discounts the
+                       base, so it co-exists with same-price options (black/white chairs at one price,
+                       cheaper by the 100). Mixed per-option + volume pricing is a Bundle instead. Editor
+                       when open, tier card + pencil when set, "+ Volume pricing" row while empty (Liam
+                       2026-12-11). -->
                   @if (showVolume()) {
                     <hr class="bp-qv2__rule" />
                     <div class="flex items-center justify-between">
@@ -443,7 +465,6 @@ type Pane = 'item' | 'supplier';
                       <lucide-icon name="plus" [size]="16" class="bp-qv2__add-plus" />
                       <span class="bp-qv-spec__label"><lucide-icon name="tags" [size]="13" /> Volume pricing</span>
                     </button>
-                  }
                   }
 
                   <app-item-attribute-cards [attributes]="it.attributes ?? null" />
@@ -586,6 +607,16 @@ type Pane = 'item' | 'supplier';
       .bp-qv2__add-row:hover { color: var(--theme-accent); }
       .bp-qv2__add-row:hover .bp-qv-spec__label { color: var(--theme-accent); }
       .bp-qv2__add-plus { flex: 0 0 auto; }
+      /* Name row — the name grows, the edit toggle sits at the end of the SAME row. Reuses the
+         Volume-pricing affordances: a muted pencil in view mode, the circular .bp-qv2__done tick
+         while editing (Liam 2026-12-11). */
+      .bp-qv2__name-row { display: flex; align-items: center; gap: 0.5rem; }
+      .bp-qv2__name-row .bp-qv2__name { flex: 1 1 auto; min-width: 0; }
+      .bp-qv2__edit-top { flex: 0 0 auto; }
+      .bp-qv2__edit-pencil { background: transparent; border: 0; cursor: pointer; padding: 0.3rem; color: var(--color-text-secondary); }
+      .bp-qv2__edit-pencil:hover { color: var(--theme-accent); }
+      /* Read-only cost reads in accent pink (owner view mode + shopper). */
+      .bp-qv2__cost { color: var(--theme-accent); }
       /* Section-editor "Done" — the same circular tick the option chips use, not a text button. */
       .bp-qv2__done { display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem;
         border-radius: 999px; border: 1px solid #2563eb; background: var(--color-surface); color: #2563eb; cursor: pointer;
@@ -775,9 +806,21 @@ export class QuickViewDialogComponent {
     if (it.unit === 'time' && it.timeUnit === 'standard') {
       return hirePeriodLabel(it.supplierHireMinDays, it.supplierHireMaxDays) || 'per hire';
     }
-    const cap = (it.attributes as Record<string, unknown> | null)?.['capacity'];
-    return unitLabelFor(it.unit, it.timeUnit, it.serves, typeof cap === 'number' ? cap : null);
+    return unitLabelFor(it.unit, it.timeUnit, it.serves);
   }
+  /** The price-line unit suffix with the OPTIMISTIC unit/time/serves layered on — so a
+   *  unit the owner just set in edit mode shows in the pink view immediately, before the host read
+   *  model refreshes (patchFields is quiet; `it` wouldn't carry it yet) (Liam 2026-12-11). */
+  protected readonly priceUnitLabelLive = computed<string>(() => {
+    const it = this.displayItem();
+    if (!it) return '';
+    const unit = this.dUnit();
+    const timeUnit = this.dTimeUnit();
+    if (unit === 'time' && timeUnit === 'standard') {
+      return hirePeriodLabel(it.supplierHireMinDays, it.supplierHireMaxDays) || 'per hire';
+    }
+    return unitLabelFor(unit, timeUnit, this.dServes());
+  });
   /** Whether this surface is a management view (My Shop / Approvals). Default false
    *  = read-only: no Edit, no Approve/Reject. The Marketplace browse leaves it false
    *  so the dialog is a pure peek even for owners/admins (Liam 2026-10-28). */
@@ -833,6 +876,22 @@ export class QuickViewDialogComponent {
   private readonly localEdits = linkedSignal<Record<string, unknown>>(() => { this.item(); return {}; });
   /** Inline edit is allowed only on an editable surface AND for the active org's own item. */
   protected readonly canInlineEdit = computed(() => this.editable() && !!this.displayItem()?.ownedByActiveOrg);
+  /** Owner edit mode — the pencil / tick toggle (top-right) flips the header fields (name,
+   *  description, cost + units) between the read-only view and editable fields. Resets whenever
+   *  the entry item changes, same as localEdits (Liam 2026-12-11). */
+  protected readonly editMode = linkedSignal<boolean>(() => {
+    // Fresh / unfilled item (just quick-added) opens in edit mode so the owner fills it in;
+    // a filled item opens in the shopper-style preview. Keyed to item identity only (NOT
+    // displayItem/localEdits) so saving a field never flips the mode (Liam 2026-12-11).
+    const it = this.item();
+    return !!it && !it.description && !it.basePrice;
+  });
+  protected readonly inEdit = computed(() => this.canInlineEdit() && this.editMode());
+  protected toggleEditMode(): void {
+    if (!this.canInlineEdit()) return;
+    this.editingField.set(null);          // drop any mid-edit inline buffer
+    this.editMode.update((v) => !v);
+  }
   protected readonly dName = computed(() => (this.localEdits()['name'] as string | undefined) ?? this.displayItem()?.name ?? '');
   protected readonly dDescription = computed<string | null>(() => (this.localEdits()['description'] as string | null | undefined) ?? this.displayItem()?.description ?? null);
   protected readonly dBasePrice = computed<number | null>(() => {
@@ -1031,6 +1090,50 @@ export class QuickViewDialogComponent {
     const o = this.localEdits()['install_unit'];
     return o !== undefined ? (o as string | null) : (this.displayItem()?.installUnit ?? null);
   });
+  /** The cost's per-unit basis (item_unit) + its unit-driven fields, each with any optimistic local
+   *  edit layered over the read model. `unit`, `serves`, `time_unit` are all columns. Mirrors the
+   *  edit page's Unit + @switch (Liam 2026-12-11). */
+  protected readonly dUnit = computed<string | null>(() => {
+    const o = this.localEdits()['unit'];
+    return o !== undefined ? (o as string | null) : (this.displayItem()?.unit ?? null);
+  });
+  protected readonly dServes = computed<number | null>(() => {
+    const o = this.localEdits()['serves'];
+    return o !== undefined ? (o as number | null) : (this.displayItem()?.serves ?? null);
+  });
+  protected readonly dTimeUnit = computed<string | null>(() => {
+    const o = this.localEdits()['time_unit'];
+    return o !== undefined ? (o as string | null) : (this.displayItem()?.timeUnit ?? null);
+  });
+  protected onCost(v: string): void {
+    const t = (v ?? '').trim();
+    const n = t === '' ? null : Number(t);
+    if (n !== null && (isNaN(n) || n < 0)) return;
+    if ((n ?? null) === (this.dBasePrice() ?? null)) return;
+    this.localEdits.update((m) => ({ ...m, base_price: n }));
+    this.persist({ base_price: n });
+  }
+  protected onUnit(v: string): void {
+    const unit = v || null;
+    if ((unit ?? null) === (this.dUnit() ?? null)) return;
+    const fields: Record<string, unknown> = { unit };
+    if (unit === 'time' && !this.dTimeUnit()) fields['time_unit'] = 'standard';   // mirror the edit page
+    this.localEdits.update((m) => ({ ...m, ...fields }));
+    this.persist(fields);
+  }
+  protected onServes(v: string): void {
+    const n = (v ?? '').trim() === '' ? null : Number(v);
+    if (n !== null && (isNaN(n) || n < 1)) return;
+    if ((n ?? null) === (this.dServes() ?? null)) return;
+    this.localEdits.update((m) => ({ ...m, serves: n }));
+    this.persist({ serves: n });
+  }
+  protected onTimeUnit(v: string): void {
+    const tu = v || null;
+    if ((tu ?? null) === (this.dTimeUnit() ?? null)) return;
+    this.localEdits.update((m) => ({ ...m, time_unit: tu }));
+    this.persist({ time_unit: tu });
+  }
   protected openInstall(): void { if (this.canInlineEdit()) this.installOpen.set(true); }
   protected doneInstall(): void { this.installOpen.set(false); }
   /** Layer an install edit over the read model + persist it (quiet patchFields), like the edit page. */

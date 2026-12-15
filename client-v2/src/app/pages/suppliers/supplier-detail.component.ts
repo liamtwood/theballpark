@@ -651,19 +651,41 @@ export class SupplierDetailComponent {
     const cat = this.newProductParams()['category'] || this.store.items()[0]?.categoryId || this.store.categories()[0]?.id;
     if (!cat) { void this.router.navigate(['/store/items/new'], { queryParams: this.newProductParams() }); return; }
     this.quickAddBusy.set(true);
-    this.storeItems.create({ name: 'Untitled item', category_id: cat, approval_status: 'draft' }).subscribe({
+    this.tryQuickAdd(sup, cat, this.nextUntitledName(), 0);
+  }
+  /** Top-level item names are unique per org (items_org_name_uidx), and quick-add can't ask for a
+   *  name up front — so pick the first free "Untitled item [N]" among the shop's known items. A
+   *  hidden draft the grid hasn't loaded can still collide; `tryQuickAdd` retries past that. */
+  private nextUntitledName(seed = 0): string {
+    const taken = new Set(this.store.items().map((i) => (i.name || '').trim().toLowerCase()));
+    const base = 'Untitled item';
+    if (seed === 0 && !taken.has(base.toLowerCase())) return base;
+    for (let n = Math.max(2, seed + 1); n < 9999; n++) {
+      const c = `${base} ${n}`;
+      if (!taken.has(c.toLowerCase())) return c;
+    }
+    return `${base} ${Date.now()}`;                                // last-ditch — always unique
+  }
+  private tryQuickAdd(sup: SupplierDetail, cat: string, name: string, attempt: number): void {
+    this.storeItems.create({ name, category_id: cat, approval_status: 'draft' }).subscribe({
       next: (created: StoreItem) => {
         const catName = this.store.categories().find((c) => c.id === cat)?.name ?? null;
         this.editItem.set({
-          id: created.id, bpin: created.bpin ?? null, name: created.name || 'Untitled item',
+          id: created.id, bpin: created.bpin ?? null, name: created.name || name,
           description: null, installDescription: null, basePrice: null, unit: null, coverUrl: null,
           categoryId: cat, categoryName: catName,
           supplierId: sup.id, supplierName: sup.name, supplierCity: sup.city ?? null,
           ownedByActiveOrg: true, approvalStatus: 'draft', isActive: false,
         } as CatalogueItem);
+        this.quickAddBusy.set(false);
       },
-      error: () => { /* create failed — leave the grid as-is; a toast lands with the store work */ },
-    }).add(() => this.quickAddBusy.set(false));
+      // name_taken (409) = a draft the grid hasn't loaded owns this name — bump N and retry a few times.
+      error: (err: unknown) => {
+        if ((err as { status?: number })?.status === 409 && attempt < 5) {
+          this.tryQuickAdd(sup, cat, this.nextUntitledName(attempt + 2), attempt + 1);
+        } else { this.quickAddBusy.set(false); }
+      },
+    });
   }
 
   /** Drill-down rail: the subcategories of the SELECTED macro, sourced from the
