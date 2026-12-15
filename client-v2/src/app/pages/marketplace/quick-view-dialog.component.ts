@@ -1160,8 +1160,13 @@ export class QuickViewDialogComponent {
     const o = this.localEdits()['time_unit'];
     return o !== undefined ? (o as string | null) : (this.displayItem()?.timeUnit ?? null);
   });
+  /** Normalise a money string typed/pasted by the user — strip thousands separators, spaces and a
+   *  £ sign so "5,323.06" parses. Returns the cleaned numeric string (may be ''). (Liam 2026-12-15) */
+  private cleanMoney(s: string | null | undefined): string {
+    return (s ?? '').replace(/[,\s£]/g, '').trim();
+  }
   protected onCost(v: string): void {
-    const t = (v ?? '').trim();
+    const t = this.cleanMoney(v);
     const n = t === '' ? null : Number(t);
     if (n !== null && (isNaN(n) || n < 0)) return;
     if ((n ?? null) === (this.dBasePrice() ?? null)) return;
@@ -1174,7 +1179,40 @@ export class QuickViewDialogComponent {
     const fields: Record<string, unknown> = { unit };
     if (unit === 'time' && !this.dTimeUnit()) fields['time_unit'] = 'standard';   // mirror the edit page
     this.localEdits.update((m) => ({ ...m, ...fields }));
+    // Keep the sell editor's own unit in sync so a later children save doesn't write the OLD unit
+    // back over the parent (two writers: cost-block onUnit + sell editor sellUnit) (Liam 2026-12-15).
+    this.sellUnit.set(unit ?? '');
+    if (fields['time_unit']) this.sellTimeUnit.set(fields['time_unit'] as string);
     this.persist(fields);
+    // Quick Edit: the parent's unit basis cascades to the option children (Liam 2026-12-15).
+    void this.cascadeBasisToChildren();
+  }
+  /** Push the parent's whole unit basis — unit + serves + time granularity — onto every option child
+   *  so they stay in step (e.g. "per 201 guests" on the parent → the same on each child). Each child's
+   *  own PRICE is left alone. Reads the just-updated d* values, so call it after localEdits is set. */
+  private async cascadeBasisToChildren(): Promise<void> {
+    const it = this.displayItem();
+    if (!it?.id) return;
+    await this.ensureSellHydrated();
+    const rows = this.sellPackages();
+    if (!rows.length) return;
+    const unit = this.dUnit() ?? '';
+    const serves = this.dServes();
+    const servesStr = serves != null ? String(serves) : '';
+    const tu = unit === 'time' ? (this.dTimeUnit() || 'standard') : '';
+    let changed = false;
+    const updated = rows.map((r) =>
+      r.unit === unit && r.serves === servesStr && r.timeUnit === tu
+        ? r
+        : (changed = true, { ...r, unit, serves: servesStr, timeUnit: tu }),
+    );
+    if (!changed) return;
+    // Keep the sell editor's parent unit in sync so flushSell writes the CURRENT unit, not the old one.
+    this.sellUnit.set(unit);
+    this.sellTimeUnit.set(tu);
+    this.sellPackages.set(updated);
+    this.refreshLocalChildren(it.id);
+    this.onSellChanged();                                       // saves children + packages_meta + unit
   }
   protected onServes(v: string): void {
     const n = (v ?? '').trim() === '' ? null : Number(v);
@@ -1182,12 +1220,14 @@ export class QuickViewDialogComponent {
     if ((n ?? null) === (this.dServes() ?? null)) return;
     this.localEdits.update((m) => ({ ...m, serves: n }));
     this.persist({ serves: n });
+    void this.cascadeBasisToChildren();                         // serves cascades to the children too
   }
   protected onTimeUnit(v: string): void {
     const tu = v || null;
     if ((tu ?? null) === (this.dTimeUnit() ?? null)) return;
     this.localEdits.update((m) => ({ ...m, time_unit: tu }));
     this.persist({ time_unit: tu });
+    void this.cascadeBasisToChildren();                         // time granularity cascades too
   }
   protected openInstall(): void { if (this.canInlineEdit()) this.installOpen.set(true); }
   protected doneInstall(): void { this.installOpen.set(false); }
@@ -1421,7 +1461,7 @@ export class QuickViewDialogComponent {
     if (!name) return;
     const rows = [...this.sellPackages()];
     if (rows.some((r) => r.name.trim() === name)) return;      // a same-named option already exists
-    rows.push({ ...blankChildRow(), name, cost: e.price.trim() });
+    rows.push({ ...blankChildRow(), name, cost: this.cleanMoney(e.price) });
     this.sellPackages.set(rows);
     this.refreshLocalChildren(it.id);
     this.onSellChanged();                                       // saves children + packages_meta + unit
@@ -1469,7 +1509,7 @@ export class QuickViewDialogComponent {
       }
     }
     if (changes.price !== undefined) {
-      const t = changes.price.trim();
+      const t = this.cleanMoney(changes.price);                 // strip "5,323.06" → "5323.06"
       if (!(t !== '' && (isNaN(Number(t)) || Number(t) < 0)) && row.cost !== t) {  // ignore junk
         row.cost = t;
         changed = true;
