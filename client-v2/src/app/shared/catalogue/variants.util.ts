@@ -162,13 +162,20 @@ export function childrenOfType(children: unknown, type: string): VariantChild[] 
 
 /** Build the single-dimension matrix from variant CHILD rows (the real items).
  *  Mirrors packagesToMatrix but reads the child rows instead of the JSON. */
-export function childrenToMatrix(variants: unknown, label = 'Package'): VariantMatrix | null {
+export interface UnitBasis { unit?: string | null; timeUnit?: string | null; serves?: number | null }
+export function childrenToMatrix(variants: unknown, label = 'Package', parent?: UnitBasis): VariantMatrix | null {
   if (!Array.isArray(variants) || !variants.length) return null;
   const values: VariantValue[] = (variants as VariantChild[])
     .map((v) => {
       const amount = Number(v?.cost) || 0;
       const imgs = Array.isArray(v?.images) ? v.images : [];
       const cover = imgs.find((i) => i?.is_hero)?.url ?? imgs[0]?.url ?? null;
+      // A child with no unit of its own INHERITS the parent's (unit + its serves/timeUnit) — the
+      // default "same unit as the parent" rule; advanced edit can set a child's own unit to diverge
+      // (Liam 2026-12-15). Whoever owns the unit owns its serves/timeUnit, so they travel together.
+      const unitLabel = v?.unit
+        ? unitLabelFor(v.unit, v.timeUnit, v.serves, v?.attributes?.capacity)
+        : unitLabelFor(parent?.unit, parent?.timeUnit, parent?.serves, v?.attributes?.capacity);
       return {
         value: String(v?.name ?? ''),
         mode: (amount ? 'absolute' : 'none') as VariantMode,
@@ -176,7 +183,7 @@ export function childrenToMatrix(variants: unknown, label = 'Package'): VariantM
         description: v?.description ? String(v.description) : null,
         imageUrl: cover ? String(cover) : null,
         color: v?.attributes?.color ? String(v.attributes.color) : null,
-        unitLabel: unitLabelFor(v?.unit, v?.timeUnit, v?.serves, v?.attributes?.capacity),
+        unitLabel,
       };
     })
     .filter((v) => v.value.trim() !== '');
@@ -187,11 +194,11 @@ export function childrenToMatrix(variants: unknown, label = 'Package'): VariantM
  *  attributes.variants multi-dim matrix) → real variant CHILD rows → legacy
  *  attributes.packages JSON (until the item is migrated). One source for every price
  *  surface (pV2-STORE-VARIANT-CHILDREN-01). */
-export function variantMatrixFor(attributes: Record<string, unknown> | null, variants?: unknown): VariantMatrix | null {
+export function variantMatrixFor(attributes: Record<string, unknown> | null, variants?: unknown, parent?: UnitBasis): VariantMatrix | null {
   const a = attributes ?? {};
   const meta = (a['packages_meta'] ?? {}) as { label?: unknown };
   const label = typeof meta.label === 'string' && meta.label.trim() ? meta.label.trim() : 'Package';
-  return normalizeVariants(a['variants']) ?? childrenToMatrix(variants, label) ?? packagesToMatrix(a['packages'], label);
+  return normalizeVariants(a['variants']) ?? childrenToMatrix(variants, label, parent) ?? packagesToMatrix(a['packages'], label);
 }
 
 /** Final unit price for a selection: base, then per dimension in order — absolute

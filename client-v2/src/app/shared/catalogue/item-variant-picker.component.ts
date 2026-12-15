@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { LucideAngularModule } from 'lucide-angular';
@@ -40,17 +40,18 @@ export interface VariantSelection { values: Record<string, string>; price: numbe
                 @for (v of d.values; track v.value) {
                   @if (editable()) {
                     <!-- Owner Quick Edit: the chip is a <div> (not a button) so inputs can live
-                         inside it. The chip body still SELECTS; a hover edit button (bottom-right)
-                         flips it into edit mode — name + price go blue, saved via the host
-                         (optionEdit) → saveVariants (Liam 2026-12-11). -->
+                         inside it. Clicking the chip SELECTS it AND enters edit — name + price go
+                         blue. Switching to another chip, Enter, or the ✓ saves via the host
+                         (optionEdit) → saveVariants and returns to the parent view; clicking the
+                         description/photos keeps the edit open. No pencil: select == edit (Liam 2026-12-15). -->
                     <div
                       class="bp-variant-chip bp-variant-chip--edit"
                       [class.bp-variant-chip--on]="selected()[d.name] === v.value"
                       [class.bp-variant-chip--editing]="editingValue() === v.value"
                       [style.--vc]="v.color || 'var(--theme-accent)'"
-                      (click)="editingValue() === v.value ? null : pick(d.name, v.value)"
+                      (click)="editingValue() === v.value ? null : startEdit(d.name, v)"
                     >
-                      @if (selected()[d.name] === v.value) {
+                      @if (selected()[d.name] === v.value && editingValue() !== v.value) {
                         <lucide-icon class="bp-variant-chip__tick" name="check" [size]="15" />
                       }
                       @if (editingValue() === v.value) {
@@ -58,6 +59,7 @@ export interface VariantSelection { values: Record<string, string>; price: numbe
                                (click)="$event.stopPropagation()" (keydown.enter)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="Option name" />
                         <span class="bp-variant-chip__price">£<input class="bp-variant-chip__edit bp-variant-chip__edit--price" inputmode="decimal" [ngModel]="priceBuf()" (ngModelChange)="priceBuf.set($event)"
                               (click)="$event.stopPropagation()" (keydown.enter)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="Option price" /></span>
+                        <button type="button" class="bp-variant-chip__editbtn bp-variant-chip__editbtn--del" (click)="requestDelete($event, v.value)" aria-label="Delete option"><lucide-icon name="trash-2" [size]="12" /></button>
                         <button type="button" class="bp-variant-chip__editbtn bp-variant-chip__editbtn--done" (click)="commitEdit($event)" aria-label="Done editing option"><lucide-icon name="check" [size]="13" /></button>
                       } @else {
                         <span class="bp-variant-chip__name">{{ v.value }}</span>
@@ -66,7 +68,6 @@ export interface VariantSelection { values: Record<string, string>; price: numbe
                         } @else {
                           <span class="bp-variant-chip__price text-muted">Set price</span>
                         }
-                        <button type="button" class="bp-variant-chip__editbtn" (click)="enterEdit($event, v)" aria-label="Edit option"><lucide-icon name="pencil" [size]="12" /></button>
                       }
                     </div>
                   } @else {
@@ -82,6 +83,23 @@ export interface VariantSelection { values: Record<string, string>; price: numbe
                       }
                       <span class="bp-variant-chip__name">{{ v.value }}</span>
                       @if (valuePrice(v); as vp) { <span class="bp-variant-chip__price">{{ vp }}@if (v.unitLabel) { <span class="bp-variant-chip__unit">&nbsp;{{ v.unitLabel }}</span>}</span> }
+                    </button>
+                  }
+                }
+                @if (editable()) {
+                  <!-- Inline add: the draft chip (name + price blur-to-save) that the "+ Add option"
+                       chip opens — select == edit, so adding mirrors editing (Liam 2026-12-15). -->
+                  @if (editingValue() === NEW) {
+                    <div class="bp-variant-chip bp-variant-chip--edit bp-variant-chip--editing">
+                      <input class="bp-variant-chip__edit" appAutofocus [ngModel]="nameBuf()" (ngModelChange)="nameBuf.set($event)"
+                             placeholder="Name" (keydown.enter)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="New option name" />
+                      <span class="bp-variant-chip__price">£<input class="bp-variant-chip__edit bp-variant-chip__edit--price" inputmode="decimal" [ngModel]="priceBuf()" (ngModelChange)="priceBuf.set($event)"
+                            (keydown.enter)="commitEdit()" (keydown.escape)="cancelEdit()" aria-label="New option price" /></span>
+                      <button type="button" class="bp-variant-chip__editbtn bp-variant-chip__editbtn--done" (click)="commitEdit($event)" aria-label="Add option"><lucide-icon name="check" [size]="13" /></button>
+                    </div>
+                  } @else {
+                    <button type="button" class="bp-variant-chip bp-variant-chip--add" (click)="addOption()" [attr.aria-label]="'Add ' + d.name">
+                      <lucide-icon name="plus" [size]="13" /><span class="bp-variant-chip__name">Add {{ d.name }}</span>
                     </button>
                   }
                 }
@@ -132,7 +150,8 @@ export interface VariantSelection { values: Record<string, string>; price: numbe
          bottom-right (clear of the price, bottom-left); clicking it turns name + price into blue
          inputs. Extra right padding keeps the button off the text. */
       .bp-variant-chip--edit { cursor: pointer; padding-right: 2rem; }
-      .bp-variant-chip--editing { cursor: default; }
+      /* Editing carries two buttons (delete + done), so widen the right gutter to clear both. */
+      .bp-variant-chip--editing { cursor: default; padding-right: 3.7rem; }
       .bp-variant-chip__edit, .bp-variant-chip__edit:focus, .bp-variant-chip__edit:focus-visible {
         font: inherit; background: transparent; border: 0; border-radius: 0; padding: 0; margin: 0;
         outline: none; box-shadow: none; appearance: none; -webkit-appearance: none;
@@ -151,6 +170,13 @@ export interface VariantSelection { values: Record<string, string>; price: numbe
       .bp-variant-chip--edit:hover .bp-variant-chip__editbtn { opacity: 0.7; }
       .bp-variant-chip__editbtn:hover { opacity: 1; color: var(--theme-accent); border-color: var(--theme-accent); }
       .bp-variant-chip__editbtn--done { opacity: 1; color: #2563eb; border-color: #2563eb; }
+      /* Delete sits to the LEFT of done; red on hover. Always shown while editing (not hover-gated). */
+      .bp-variant-chip__editbtn--del { right: 1.9rem; opacity: 1; }
+      .bp-variant-chip__editbtn--del:hover { color: #dc2626; border-color: #dc2626; }
+      /* "+ Add option" chip — a dashed, muted chip that opens a blank draft in edit mode. */
+      .bp-variant-chip--add { border-style: dashed; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;
+        color: var(--color-text-secondary); background: transparent; }
+      .bp-variant-chip--add:hover { color: var(--theme-accent); border-color: var(--theme-accent); }
       /* .bp-variant-chip* now live in styles.css (shared with the item-edit Packages
          editor so authoring chips match buyer chips) — pV2-STORE-PACKAGES-01. */
       /* Custom chevron so the arrow has consistent breathing room (native select
@@ -192,9 +218,17 @@ export class ItemVariantPickerComponent {
    *  the chip into edit mode: name + price turn into blue inputs, and `optionEdit` fires on commit
    *  for the host to persist. Clicking the chip body still SELECTS the option (Liam 2026-12-11). */
   readonly editable = input<boolean>(false);
+  /** A COMMAND counter: each increment tells the picker to commit + close any open chip edit — the
+   *  host bumps it when the parent header enters edit, so only one zone edits at a time (Liam 2026-12-15). */
+  readonly closeChildEdit = input<number>(0);
   /** An option was edited — the host maps `value` (the option's CURRENT name, before this edit) to
    *  its child row and applies whichever of `name` / `price` changed (both sent as typed). */
   readonly optionEdit = output<{ value: string; name: string; price: string }>();
+  /** A NEW option was added inline (the "+ Add option" chip) — name + price as typed; the host
+   *  appends a child row and persists (Liam 2026-12-15). */
+  readonly optionAdd = output<{ name: string; price: string }>();
+  /** An option was deleted (its current name) — the host drops the child row and persists. */
+  readonly optionDelete = output<string>();
   /** Edit mode OPENED on an option (its current name) — the host lights up the matching description
    *  + image column so name / cost / description / photos all edit together (Liam 2026-12-11). */
   readonly editStart = output<string>();
@@ -209,26 +243,66 @@ export class ItemVariantPickerComponent {
   protected readonly editingValue = signal<string | null>(null);
   protected readonly nameBuf = signal('');
   protected readonly priceBuf = signal('');
+  /** Sentinel value for the in-progress NEW option (the "+ Add option" draft chip) — it has no
+   *  real child row yet, so it never collides with a real option name (Liam 2026-12-15). */
+  protected readonly NEW = '\u0000__new_option__';
   /** The raw (unformatted) price to seed the price editor — the absolute amount, else ''. */
   protected priceRaw(v: VariantValue): string {
     return v.mode === 'absolute' && v.amount != null ? String(Math.round(v.amount)) : '';
   }
-  protected enterEdit(e: Event, v: VariantValue): void {
-    e.stopPropagation();                      // the edit button must not also select the chip
-    this.pick(/* select it too, so its description + photos are the ones shown */ this.selectedDim(v), v.value, true);
+  /** Clicking a chip SELECTS it (hero + BPIN jump to the child) AND opens its inline edit — select
+   *  == edit in owner Quick Edit (Liam 2026-12-15). Flush any other chip mid-edit first. */
+  protected startEdit(dim: string, v: VariantValue): void {
+    if (this.editingValue() === v.value) return;
+    if (this.editingValue() != null) this.commitEdit();
+    this.pick(dim, v.value, true);
     this.nameBuf.set(v.value);
     this.priceBuf.set(this.priceRaw(v));
     this.editingValue.set(v.value);
     this.editStart.emit(v.value);
   }
+  /** "+ Add option" — open a blank DRAFT chip in edit mode (no real row until committed). */
+  protected addOption(): void {
+    if (this.editingValue() != null) this.commitEdit();
+    this.nameBuf.set('');
+    this.priceBuf.set('');
+    this.editingValue.set(this.NEW);
+  }
+  /** Commit the in-progress edit and return to the parent view. Fired by Enter, the ✓ button, or
+   *  clicking another chip. A NEW draft emits optionAdd (if named); an existing option emits
+   *  optionEdit (name + price; the host bundles the description). */
   protected commitEdit(e?: Event): void {
     e?.stopPropagation();
     const value = this.editingValue();
-    this.editingValue.set(null);
     if (value == null) return;
+    this.editingValue.set(null);
+    if (value === this.NEW) {
+      const name = this.nameBuf().trim();
+      if (name) this.optionAdd.emit({ name, price: this.priceBuf().trim() });
+      return;                                   // nothing selected to leave — stays on parent
+    }
     this.optionEdit.emit({ value, name: this.nameBuf().trim(), price: this.priceBuf().trim() });
+    this.deselect(value);
   }
-  protected cancelEdit(): void { this.editingValue.set(null); this.editCancel.emit(); }
+  protected cancelEdit(): void {
+    const value = this.editingValue();
+    this.editingValue.set(null);
+    this.editCancel.emit();
+    if (value != null && value !== this.NEW) this.deselect(value);
+  }
+  /** Delete the option being edited (confirmed) — the host drops the child row and persists. */
+  protected requestDelete(e: Event, value: string): void {
+    e.stopPropagation();
+    if (!confirm('Delete this option? It will be removed from the item.')) return;
+    this.editingValue.set(null);
+    this.deselect(value);
+    this.optionDelete.emit(value);
+  }
+  /** Leave the selected child → back to the parent (parent cover + parent Ballpark ID). */
+  private deselect(value: string): void {
+    const dim = this.selectedDim({ value } as VariantValue);
+    this.selected.update((s) => { const n = { ...s }; if (n[dim] === value) delete n[dim]; return n; });
+  }
   /** The dimension that owns a value (single-dimension packages have one row). */
   private selectedDim(v: VariantValue): string {
     return this.dimensions().find((d) => d.values?.some((x) => x.value === v.value))?.name ?? this.dimensions()[0]?.name ?? '';
@@ -281,6 +355,11 @@ export class ItemVariantPickerComponent {
     // buyer sees the base item cover before picking (Liam 2026-11-25).
     effect(() => {
       const dims = this.matrix()?.dimensions ?? [];
+      // While a chip is mid-edit (owner Quick Edit), an optimistic save rebuilds the matrix and
+      // would re-run this effect — DON'T reset the selection out from under the active edit, or
+      // the edited chip loses its selection (hero/BPIN/description) and navigation needs two
+      // clicks (Liam 2026-12-15). The edit's own commit returns to the parent.
+      if (this.editingValue() != null) return;
       // A seeded selection (a project line's chosen variant) wins — keep only values that
       // still exist in the matrix, so a stale option can't desync the picker.
       const seed = this.initialSelection();
@@ -290,7 +369,10 @@ export class ItemVariantPickerComponent {
         if (Object.keys(kept).length) { this.selected.set(kept); return; }
       }
       const def: Record<string, string> = {};
-      if (this.presentation() !== 'picklist') {
+      // Owner Quick Edit (editable) opens UNSELECTED on the parent — parent cover + parent Ballpark
+      // ID — so clicking a child is what reveals that child's id/cover (Liam 2026-12-15). The shopper
+      // Quick View still pre-configures BUTTONS to the first value so it opens ready to add.
+      if (this.presentation() !== 'picklist' && !this.editable()) {
         for (const d of dims) if (d.values?.length) def[d.name] = d.values[0].value;
       }
       this.selected.set(def);
@@ -302,6 +384,13 @@ export class ItemVariantPickerComponent {
     });
     // Swap the hero image live as values are picked (the selected value's image).
     effect(() => { this.imageChange.emit(selectedImage(this.matrix(), this.selected())); });
+    // One edit zone — when the host signals the parent header entered edit, close any chip edit.
+    // Depends ONLY on the command counter (editingValue read untracked) so opening a chip — which
+    // bumps editingValue — can't trip this and self-close (Liam 2026-12-15).
+    effect(() => {
+      this.closeChildEdit();
+      untracked(() => { if (this.editingValue() != null) this.commitEdit(); });
+    });
   }
 
   protected pick(dim: string, value: string, force = false): void {
