@@ -15,8 +15,10 @@ interface ChangeEntry {
   date: string;
   datetime?: string;
   env: 'preview' | 'dev';
-  notes: NoteArea[];
-  fixes: Fix[];
+  // A release carries EITHER feature `notes` (base/feature release) OR a `fixes`
+  // list (patch) — rarely both — so each is optional; the template guards with ?.
+  notes?: NoteArea[];
+  fixes?: Fix[];
 }
 interface Changelog { dev: ChangeEntry[]; preview: ChangeEntry[]; }
 
@@ -84,7 +86,7 @@ interface Changelog { dev: ChangeEntry[]; preview: ChangeEntry[]; }
                   </div>
                 </header>
 
-                @if (v.fixes.length) {
+                @if (v.fixes?.length) {
                   <!-- Patch release → fixes table (standard table-view grid). -->
                   <div class="mt-4 overflow-hidden rounded-xl border border-hairline bg-surface">
                     <div class="grid grid-cols-[90px_120px_minmax(0,1fr)_130px_40px] gap-x-4 border-b border-hairline bg-fill px-4 py-2">
@@ -104,7 +106,7 @@ interface Changelog { dev: ChangeEntry[]; preview: ChangeEntry[]; }
                       </div>
                     }
                   </div>
-                } @else {
+                } @else if (v.notes?.length) {
                   <!-- Base / feature release → one table per GROUP; each row is an
                        epic: Ref (EP-#####) · Feature · What's new. A base release
                        is all-New, so no type chip (redundant); a mixed feature
@@ -129,6 +131,8 @@ interface Changelog { dev: ChangeEntry[]; preview: ChangeEntry[]; }
                       }
                     </section>
                   }
+                } @else {
+                  <p class="bp-body-small text-secondary mt-4">No notes recorded for this release.</p>
                 }
               </div>
             }
