@@ -275,11 +275,32 @@ function pinnedGet(u, ip) {
 }
 
 // ── guarded fetch ─────────────────────────────────────────────────────────────
+// Absolute wall-clock bound for ONE guardedFetch, covering EVERY phase — DNS
+// resolution (assertSafeUrl), TCP/TLS connect, each redirect hop, and body read.
+// pinnedGet's `timeout` is a per-socket IDLE timeout: it does NOT bound DNS/connect,
+// and a stalled lookup could hang the call forever. Because a catalogue-extract
+// request pins a DB client for its whole life, one hung fetch leaked that connection
+// permanently and, enough times over, wedged the pool (2026-12-17 regression). This
+// guarantees guardedFetch always settles, so the request always ends and releases.
+const OVERALL_FETCH_DEADLINE_MS = (MAX_REDIRECTS + 1) * FETCH_TIMEOUT_MS + 6000;
+function withDeadline(promise, ms, label) {
+  let t;
+  const timeout = new Promise((_, reject) => {
+    t = setTimeout(() => reject(httpErr(label, 504)), ms);
+    if (t.unref) t.unref();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(t));
+}
+
 /** GET the EXACT `inputUrl` (path preserved), SSRF-guarded + IP-pinned, with a
  *  timeout, redirect cap, and body-size cap — every hop is re-vetted + re-pinned.
  *  Returns { finalUrl, html }. The one guarded-fetch primitive: extractOrg fetches
- *  the host root through it; the catalogue extract fetches product/listing pages. */
-async function guardedFetch(inputUrl) {
+ *  the host root through it; the catalogue extract fetches product/listing pages.
+ *  Wrapped in an absolute deadline so DNS/connect can't hang it indefinitely. */
+function guardedFetch(inputUrl) {
+  return withDeadline(_guardedFetch(inputUrl), OVERALL_FETCH_DEADLINE_MS, 'Site took too long to respond');
+}
+async function _guardedFetch(inputUrl) {
   let current = (await assertSafeUrl(inputUrl)).url.toString();
   let res;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {

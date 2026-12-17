@@ -18,15 +18,28 @@
 const { als } = require('../db/request-context');
 const pool = require('../db/pool');
 
+// Absolute ceiling on how long ONE request may hold its pinned client. Normally the
+// client is released on `res` finish/close; but if a handler never completes its
+// response (a hung upstream fetch / AI call leaving `Promise.all` unresolved, say),
+// those events never fire and the connection leaks — permanently, since a checked-out
+// client is never idle-reaped. Enough of those and the whole pool wedges (reads like
+// My Shop then hang on EMAXCONNSESSION). A watchdog force-releases past this deadline
+// so any leak is bounded to MAX_PIN_MS, not forever. Must exceed the slowest legit
+// request (AI extract ≈ 8s fetch + 45s Haiku); 2 min is comfortably above that.
+// (Connection-leak regression, 2026-12-17.)
+const MAX_PIN_MS = 120000;
+
 module.exports = function requestContext(req, res, next) {
   if (!req.user) return next(); // unauthenticated path — nothing to pin
   const ctx = { userId: req.user.id, orgId: req.user.org_id, isAdmin: !!req.user.is_admin };
   als.run(ctx, () => {
     pool.connect().then((client) => {
       let released = false;
+      let watchdog = null;
       const release = (brokenErr) => {
         if (released) return;
         released = true;
+        if (watchdog) { clearTimeout(watchdog); watchdog = null; }
         client.removeListener('error', onClientError);
         // A broken client can't run RESET ALL — destroy it (release(err) evicts it
         // from the pool) rather than returning a dead connection for reuse.
@@ -46,6 +59,15 @@ module.exports = function requestContext(req, res, next) {
         release(err);
       };
       client.on('error', onClientError);
+      // Leak guard: force-release if the request never ends (see MAX_PIN_MS). unref
+      // so the timer never keeps the process alive on its own.
+      watchdog = setTimeout(() => {
+        console.error(
+          `[request-context] pinned DB client exceeded ${MAX_PIN_MS}ms (${req.method} ${req.originalUrl || req.url}) — force-releasing to prevent a pool leak`,
+        );
+        release(new Error('pinned client hold-time exceeded'));
+      }, MAX_PIN_MS);
+      if (watchdog.unref) watchdog.unref();
       // Session-level (third arg false) so the GUCs live for the whole request,
       // not just one txn — combined into one round-trip.
       client

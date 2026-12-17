@@ -36,12 +36,18 @@ const pool = new Pool({
   // time", 2026-06-12) the second one paid a cold TCP+TLS connect.
   min: 2,
   // request-context pins ONE client per request for its whole duration, so a
-  // burst of slow requests (e.g. AI calls) can check out several at once. Give
-  // headroom above the pg default of 10, and — critically — FAIL FAST when the
-  // pool is momentarily exhausted instead of hanging pool.connect() forever
-  // (BE: "create sits at loading" — a wedged connect in request-context never
-  // reaches the route, so the request hangs with nothing logged).
-  max: 20,
+  // burst of slow requests (e.g. AI calls) can check out several at once. FAIL
+  // FAST when the pool is momentarily exhausted instead of hanging pool.connect()
+  // forever (BE: "create sits at loading" — a wedged connect in request-context
+  // never reaches the route, so the request hangs with nothing logged).
+  //
+  // CAP BELOW the Supabase session pooler's limit (pool_size 15). At max:20 a burst
+  // made node-pg open a 16th+ connection, which Supavisor rejected with
+  // EMAXCONNSESSION — surfacing as failed/hung reads (e.g. My Shop stuck on a
+  // skeleton) rather than graceful internal queuing. 12 leaves headroom for
+  // migrations / MCP / one-off scripts sharing the same 15-slot session pool.
+  // (Connection-leak regression, 2026-12-17 — see request-context.js watchdog.)
+  max: 12,
   connectionTimeoutMillis: 10000,
 });
 
