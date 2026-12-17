@@ -2149,6 +2149,21 @@ a.bp-contact-pill:hover { border-color: var(--theme-accent); }
   overflow: hidden;
 }
 
+/* pV2 — user-resizable Quick View / Quick Edit. Native horizontal grabber (bottom-
+   right corner) lets the owner widen the two-column layout; PrimeNG's own drag/resize
+   is off (its invisible handle would steal the grab, and the header carries the page
+   switcher so the dialog must not drag). Width is the meaningful axis — the detail
+   column scrolls internally and height is driven by the image + vh caps, so the
+   grabber is horizontal-only. The grabber sits in the footer's 16/24px corner gutter,
+   clear of the action buttons. Inline style sets the opening width (1040px); the
+   browser writes the resized width inline, which Angular's one-time [style] binding
+   never overwrites. Reopening a fresh item resets to the default width. */
+.bp-quickview.p-dialog {
+  resize: horizontal;
+  min-width: 560px;
+  max-width: 96vw;
+}
+
 /* Confirmation variant — tighter; headline emphasises the action. */
 .bp-modal--confirm .p-dialog-content {
   padding: 24px;

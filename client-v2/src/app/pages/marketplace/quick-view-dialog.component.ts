@@ -11,8 +11,9 @@ import { LucideAngularModule } from 'lucide-angular';
 import { DialogModule } from 'primeng/dialog';
 import { CatalogueItem, ItemsQuery } from '../../shared/catalogue/catalogue.types';
 import { CatalogueService } from '../../core/marketplace/catalogue.service';
+import { CatalogueExtractClient, ExtractPreview } from '../../core/catalogue-extract.client';
 import { itemEditLink } from '../../shared/catalogue/item-edit-link';
-import { ItemAttributeCardsComponent } from '../../shared/catalogue/item-attribute-cards.component';
+import { ItemAttributeCardsComponent, ATTRIBUTE_GROUP_KEYS } from '../../shared/catalogue/item-attribute-cards.component';
 import { ItemVariantPickerComponent } from '../../shared/catalogue/item-variant-picker.component';
 import { AddonMultipickerComponent, AddedAddon } from '../../shared/catalogue/addon-multipicker.component';
 import { CollectionStripComponent, Strip } from '../../shared/catalogue/collection-strip.component';
@@ -24,13 +25,14 @@ import { RestoreFocusDirective } from '../../shared/restore-focus.directive';
 import { DrawerComponent } from '../../shared/drawer/drawer.component';
 import { ImagePickerComponent } from '../../shared/image-picker/image-picker.component';
 import { GalleryImage, PickerResult, PickerTab } from '../../core/media/media.types';
+import { MediaService } from '../../core/media/media.service';
 import { VolumeTiersEditorComponent, VolumeTier } from '../../shared/catalogue/volume-tiers-editor.component';
 import { SellModeEditorComponent, PACKAGE_STYLES, seededPackages } from '../store/sell-mode-editor.component';
 import { PackagesMeta, sellModeSeed, SellModeCode } from '../store/sell-modes';
 import { ChildRow } from '../store/item-children-editor.component';
 import { variantRowToChildRow, childRowsToPayload, blankChildRow } from '../store/child-rows.util';
 import { EditFieldComponent, EditFieldOption } from '../../shared/edit-field/edit-field.component';
-import { VariantRow, StoreItemWrite } from '../../core/store/store-item.service';
+import { VariantRow, VariantInput, StoreItemWrite } from '../../core/store/store-item.service';
 
 /** Add-to-ballpark payload — the item + the chosen variant (pV2-STORE-VARIANTS-
  *  UPCHARGE-01). `variant` is null when the item has no variants / nothing picked. */
@@ -53,6 +55,17 @@ export interface QuickAddEvent {
 }
 
 type Pane = 'item' | 'supplier';
+
+/** pV2-STORE-GUIDED-CREATE-01 — a new (id-less) item's option setup, handed to the host on Save so
+ *  it can persist after creating the row. `attributes`/`unit`/`timeUnit` fold into the create body;
+ *  the child rows are saved against the new id. */
+export interface DraftOptions {
+  attributes: Record<string, unknown>;
+  unit: string | null;
+  timeUnit: string | null;
+  variants: VariantInput[];
+  bundleParts: VariantInput[];
+}
 
 /** pV2-STORE-QUICKVIEW-SUPPLIER-01 — the marketplace Quick View, now a TWO-PAGE
  *  overlay: "Item details" and "Supplier profile", switchable by a labelled segmented
@@ -99,6 +112,8 @@ type Pane = 'item' | 'supplier';
       [closeOnEscape]="true"
       [dismissableMask]="true"
       [modal]="true"
+      [draggable]="false"
+      [resizable]="false"
       [style]="{ width: '1040px', maxWidth: '96vw' }"
     >
       <!-- Templates stay UNCONDITIONAL so PrimeNG's ContentChildren registers
@@ -199,7 +214,7 @@ type Pane = 'item' | 'supplier';
                     </div>
                   } @else if (canEditPhotos()) {
                     <button type="button" class="bp-qv2__hero bp-qv2__hero--empty flex flex-col items-center justify-center gap-2 text-secondary"
-                            style="cursor:pointer" (click)="openImageDrawer(optionEditing() ? 'option' : 'item')" [attr.aria-label]="optionEditing() ? ('Add photo for ' + optionEditing()) : 'Add photos'">
+                            style="cursor:pointer" (click)="openImageDrawer(optionEditing() ? 'option' : 'item', 'add')" [attr.aria-label]="optionEditing() ? ('Add photo for ' + optionEditing()) : 'Add photos'">
                       <lucide-icon name="image-plus" [size]="30" [strokeWidth]="1.5" />
                       <span class="bp-caption">{{ optionEditing() ? ('Add ' + optionEditing() + ' photo') : 'Add photos' }}</span>
                     </button>
@@ -219,11 +234,21 @@ type Pane = 'item' | 'supplier';
                             <img [src]="slot" [alt]="it.name + ' image ' + (i + 1)" />
                           </button>
                         } @else {
-                          <button type="button" class="bp-qv2__thumb bp-qv2__thumb--add" (click)="openImageDrawer(optionEditing() ? 'option' : 'item')" aria-label="Add image">
+                          <button type="button" class="bp-qv2__thumb bp-qv2__thumb--add" (click)="openImageDrawer(optionEditing() ? 'option' : 'item', 'add')" aria-label="Add image">
                             <lucide-icon name="plus" [size]="16" />
                           </button>
                         }
                       }
+                      <!-- Quick drop zone — double-width tile filling the row's tail: drag images in
+                           or click to browse (multiple), uploaded straight onto the gallery, no drawer
+                           (Liam 2026-12-17). Option-aware: targets the open option's photos. -->
+                      <label class="bp-qv2__thumb bp-qv2__drop" [class.bp-qv2__drop--over]="quickDragOver()"
+                             (dragover)="onQuickDrag($event, true)" (dragleave)="onQuickDrag($event, false)" (drop)="onQuickDrop($event)">
+                        <input type="file" class="hidden" accept="image/*" multiple (change)="onQuickFiles($event)" [disabled]="quickUploading()" />
+                        <lucide-icon name="upload" [size]="16" [strokeWidth]="1.6" />
+                        <span class="bp-caption">{{ quickUploading() ? 'Uploading…' : 'Drop images here' }}</span>
+                      </label>
+                      <span class="bp-qv2__drop-hint bp-caption text-secondary">or click to browse — adds several at once</span>
                     </div>
                   } @else if (heroGallery().length > 1) {
                     <div class="bp-qv2__thumbs mt-2">
@@ -240,6 +265,15 @@ type Pane = 'item' | 'supplier';
                 <!-- RIGHT: all the detail — capped to the image column's height so
                      the image shows in full and the detail scrolls beside it. -->
                 <div class="bp-qv2__side" [style.--qv-side-max.px]="sideMaxH()">
+                  <!-- AI Assist — fill this item's details from a product web page. Owner + existing
+                       item only; opens the review drawer (pV2-STORE-EXTRACT-PREVIEW-01, Liam 2026-12-16). -->
+                  @if (canUseAiAssist()) {
+                    <div class="flex justify-end mb-1">
+                      <button type="button" class="bp-ai-chip" (click)="openAiAssist()">
+                        <lucide-icon name="sparkles" [size]="13" /> AI Assist
+                      </button>
+                    </div>
+                  }
                   <!-- Name row: for the owner the name is ALWAYS a dashed box (type straight in — no
                        click-to-reveal, no edit-mode flip); shoppers / preview read it as the heading
                        (Liam 2026-12-15). -->
@@ -369,6 +403,8 @@ type Pane = 'item' | 'supplier';
                       <div class="bp-qv2__child mt-2">
                         <span class="bp-qv-spec__label"><lucide-icon name="circle-check" [size]="13" /> What's included</span>
                         @if (optionEditing() === sc.name) {
+                          <!-- The description commits WITH the chip's own blue ✓ (onOptionEdit bundles
+                               name + price + this buffer), so no separate Save/Cancel here (Liam 2026-12-16). -->
                           <textarea class="bp-body-small bp-inline-edit mt-1" style="color:#2563eb;caret-color:#2563eb" [ngModel]="childEditBuf()" (ngModelChange)="childEditBuf.set($event)"
                                     placeholder="Describe what's included…" aria-label="What's included"></textarea>
                         } @else if (sc.description) {
@@ -384,7 +420,19 @@ type Pane = 'item' | 'supplier';
                          sell editor is hydrated when the dialog opens (see the openOptions effect) so a
                          first pick saves; picking None keeps the item option-less (Liam 2026-12-15). -->
                     <div class="mt-3">
-                      <span class="bp-qv-spec__label"><lucide-icon name="package" [size]="13" /> Options</span>
+                      <!-- Explicit Save (✓) / Cancel (✕) for the option setup (Liam 2026-12-16): ✓ CONFIRMS
+                           the picked options (no server write needed on a draft) and reveals the per-option
+                           picker so price/description can be configured; ✕ clears the setup. Only shown once
+                           at least one option value exists. -->
+                      <div class="flex items-center justify-between">
+                        <span class="bp-qv-spec__label"><lucide-icon name="package" [size]="13" /> Options</span>
+                        @if (sellPackages().length) {
+                          <div class="flex items-center gap-2">
+                            <button type="button" class="bp-qv2__done" (click)="confirmOptionsSetup()" aria-label="Confirm options"><lucide-icon name="check" [size]="14" /></button>
+                            <button type="button" class="bp-qv2__cancel" (click)="cancelOptionsSetup()" aria-label="Clear options"><lucide-icon name="x" [size]="14" /></button>
+                          </div>
+                        }
+                      </div>
                       <!-- The SAME "How is this sold?" widget as the edit page (pV2-STORE-SELLMODE-
                            EXTRACT-01): one component, one copy of code. The quick-view owns the state
                            (signals) and persists on (changed) via quiet saves — no dialog flash. -->
@@ -464,7 +512,7 @@ type Pane = 'item' | 'supplier';
                     </div>
                   }
 
-                  <app-item-attribute-cards [attributes]="it.attributes ?? null" />
+                  <app-item-attribute-cards [attributes]="specAttributes()" />
 
                   <!-- pV2-ADDONS-02 — Related items (complements this item points at) FIRST, then
                        the membership Collections. ONE behaviour: every member is a LINK (click →
@@ -509,7 +557,7 @@ type Pane = 'item' | 'supplier';
                  navigating, so Back wouldn't reopen the Quick View. Let the navigation unmount
                  the dialog; the URL (?qv=<id>) survives, and Back re-derives it. -->
             <a [routerLink]="link" class="bp-btn--secondary">
-              <lucide-icon name="square-pen" [size]="15" /> Edit
+              <lucide-icon name="square-pen" [size]="15" /> Advanced Edit
             </a>
           }
           @if (canManage() && canDecide()) {
@@ -577,7 +625,7 @@ type Pane = 'item' | 'supplier';
     <!-- Main-image editor — the SAME drawer + picker the edit-item page uses (no new drawer).
          Non-modal here: it opens inside the quick-view's own modal dialog, so a second mask
          would linger and trap focus/clicks after close (Liam 2026-12-11). -->
-    <app-drawer [(open)]="imageDrawerOpen" [title]="imageTarget() ? (imageTarget() + ' photo') : 'Main image'" [modal]="false">
+    <app-drawer [(open)]="imageDrawerOpen" [title]="imageDrawerTitle()" [modal]="false">
       @if (imageDrawerOpen()) {
         <app-image-picker
           entityType="item"
@@ -590,6 +638,113 @@ type Pane = 'item' | 'supplier';
           (removed)="onRemoveImage()"
           (cancelled)="imageDrawerOpen.set(false)"
         />
+      }
+    </app-drawer>
+
+    <!-- AI Assist — paste a product web page, review the fields it finds, then fill THIS item.
+         Modeled on the bulk "Load Items" panel, stripped to one item (pV2-STORE-EXTRACT-PREVIEW-01). -->
+    <app-drawer [(open)]="aiDrawerOpen" title="AI Assist" [modal]="false">
+      @if (aiDrawerOpen()) {
+        <div class="bp-ai-drawer">
+          <div class="bp-ai-drawer__head">
+            <lucide-icon name="sparkles" [size]="15" />
+            <div>
+              <div class="bp-ai-drawer__title">Fill from a web page</div>
+              <div class="bp-body-small text-secondary">Paste a product page — or several colours/sizes of the same product to combine into one item with variants.</div>
+            </div>
+          </div>
+
+          <div class="bp-ai-drawer__urls">
+            @for (u of aiUrls(); track $index; let i = $index) {
+              <div class="bp-ai-drawer__url">
+                <input class="bp-ai-drawer__input" type="url" inputmode="url" [ngModel]="u" (ngModelChange)="setAiUrl(i, $event)"
+                       (keydown.enter)="runAiPreview()" [placeholder]="i === 0 ? 'https://…/product-page' : 'https://…/another-colour-or-size'"
+                       [attr.aria-label]="'Product page URL ' + (i + 1)" [disabled]="aiBusy()" />
+                @if (aiUrls().length > 1) {
+                  <button type="button" class="bp-ai-drawer__url-x" (click)="removeAiUrlRow(i)" [disabled]="aiBusy()" [attr.aria-label]="'Remove URL ' + (i + 1)">
+                    <lucide-icon name="x" [size]="15" />
+                  </button>
+                }
+              </div>
+            }
+            <div class="bp-ai-drawer__url-actions">
+              @if (aiUrls().length < 8) {
+                <button type="button" class="bp-ai-drawer__addurl" (click)="addAiUrlRow()" [disabled]="aiBusy()">
+                  <lucide-icon name="plus" [size]="13" /> Add another page
+                </button>
+              }
+              <button type="button" class="bp-btn--secondary" (click)="runAiPreview()" [disabled]="aiBusy() || !aiUrlCount()">
+                {{ aiBusy() ? 'Reading…' : (aiUrlCount() > 1 ? 'Combine' : 'Analyse') }}
+              </button>
+            </div>
+          </div>
+
+          @if (aiError()) { <p class="bp-body-small text-warn mt-2">{{ aiError() }}</p> }
+
+          @if (aiBusy()) {
+            <p class="bp-body-small text-secondary mt-3">Reading the page — this takes a few seconds.</p>
+          } @else if (aiResult(); as r) {
+            <div class="bp-ai-drawer__result mt-3">
+              <div class="bp-ai-drawer__label">What I found</div>
+
+              @if (r.sources && r.sources.length > 1) {
+                <div class="bp-body-small text-secondary mb-1">Combined {{ r.sources.length }} pages into one item.</div>
+              }
+              @if (r.failed && r.failed.length) {
+                <p class="bp-body-small text-warn mb-1">Couldn’t read {{ r.failed.length }} page{{ r.failed.length === 1 ? '' : 's' }} — left out.</p>
+              }
+
+              @if (r.images.length) {
+                <div class="bp-ai-drawer__imgs">
+                  @for (im of r.images; track im.url) { <img class="bp-ai-drawer__img" [src]="im.url" alt="" /> }
+                </div>
+              }
+
+              <div class="bp-ai-drawer__name">{{ r.name }}</div>
+              <div class="bp-ai-drawer__price">
+                @if (r.base_price != null) { Cost £{{ r.base_price }} } @else { <span class="text-muted">No price found</span> }
+                <span class="text-secondary"> · per {{ r.unit }}</span>
+              </div>
+              @if (r.description) { <div class="bp-body-small text-secondary mt-2">{{ r.description }}</div> }
+
+              @if (aiGroupRows().length) {
+                <div class="bp-ai-drawer__specs mt-3">
+                  @for (g of aiGroupRows(); track g.label + g.value) {
+                    <div class="bp-ai-drawer__spec"><span class="text-secondary">{{ g.label }}</span><span>{{ g.value }}</span></div>
+                  }
+                </div>
+              }
+
+              @if (aiTiers().length) {
+                <div class="bp-ai-drawer__label mt-3">Volume pricing</div>
+                <div class="bp-ai-drawer__specs">
+                  @for (t of aiTiers(); track t.min) {
+                    <div class="bp-ai-drawer__spec">
+                      <span class="text-secondary">{{ t.min }}@if (t.max != null) {–{{ t.max }}} @else {+}</span>
+                      <span>£{{ t.price }}</span>
+                    </div>
+                  }
+                </div>
+              }
+
+              @if (r.options.length) {
+                <div class="bp-ai-drawer__label mt-3">{{ r.option_label || 'Options' }} ({{ r.options.length }})</div>
+                <div class="bp-ai-drawer__chips">
+                  @for (o of r.options; track o.name) {
+                    <span class="bp-ai-drawer__chip">{{ o.name }}@if (o.price) { <span class="text-secondary"> £{{ o.price }}</span> }</span>
+                  }
+                </div>
+              }
+
+              <p class="bp-body-small text-muted mt-3">Fills the item’s name, description, price, unit, specs, volume pricing, {{ (r.sources && r.sources.length > 1) ? ('variants (' + (r.option_label || 'Option') + ')') : 'options' }} and photos (replacing what’s there). Rename the group or adjust per-variant prices after.</p>
+
+              <div class="bp-ai-drawer__actions mt-3">
+                <button type="button" class="bp-btn--primary" (click)="applyPreview()">Use these details</button>
+                <button type="button" class="bp-btn--secondary" (click)="aiDrawerOpen.set(false)">Cancel</button>
+              </div>
+            </div>
+          }
+        </div>
       }
     </app-drawer>
   `,
@@ -638,6 +793,11 @@ type Pane = 'item' | 'supplier';
         border-radius: 999px; border: 1px solid #2563eb; background: var(--color-surface); color: #2563eb; cursor: pointer;
         transition: background 0.12s ease, color 0.12s ease; }
       .bp-qv2__done:hover { background: #2563eb; color: #fff; }
+      /* Cancel cross — same circular shape as Done, neutral (grey) so it reads "discard", not alarm. */
+      .bp-qv2__cancel { display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem;
+        border-radius: 999px; border: 1px solid var(--color-border-hairline); background: var(--color-surface);
+        color: var(--color-text-secondary); cursor: pointer; transition: background 0.12s ease, color 0.12s ease; }
+      .bp-qv2__cancel:hover { background: var(--color-surface-sunken, #f1f5f9); color: var(--color-text); }
       .bp-inline-add { display: inline-flex; align-items: center; gap: 0.3rem; font-size: var(--text-sm, 0.85rem); color: var(--color-text-secondary); border: 1px dashed var(--color-border, rgba(0,0,0,0.2)); border-radius: 0.5rem; padding: 0.3rem 0.6rem; }
       /* Name shown as a dashed "box" on an unnamed draft — same affordance as the inline "+ Add …"
          fields, so a fresh item has an obvious place to type its name (Liam 2026-12-15). */
@@ -822,12 +982,52 @@ type Pane = 'item' | 'supplier';
       }
       .bp-qv2__thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
       .bp-qv2__thumb--on { border-color: var(--theme-accent); box-shadow: 0 0 0 1px var(--theme-accent); }
+      /* Quick drop zone — grows to fill the gap after the add tiles (≈ double a thumb). */
+      .bp-qv2__drop { flex: 1 1 120px; min-width: 120px; width: auto; display: inline-flex; align-items: center;
+        justify-content: center; gap: 0.4rem; border-style: dashed; background: transparent;
+        color: var(--color-text-secondary); }
+      .bp-qv2__drop:hover { color: var(--theme-accent); border-color: var(--theme-accent); }
+      .bp-qv2__drop--over { color: var(--theme-accent); border-color: var(--theme-accent); background: var(--color-fill); }
+      .bp-qv2__drop-hint { flex: 0 1 auto; align-self: center; }
       /* Single column on narrow viewports — the detail flows below the image
          (no internal scroll; the whole dialog scrolls instead). */
       @media (max-width: 720px) {
         .bp-qv2 { grid-template-columns: 1fr; gap: 1.25rem; }
         .bp-qv2__side { height: auto; max-height: none; overflow: visible; padding-right: 0; }
       }
+      /* AI Assist chip + review drawer (pV2-STORE-EXTRACT-PREVIEW-01). */
+      .bp-ai-chip { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.25rem 0.6rem; border-radius: 999px;
+                    font-size: 0.75rem; font-weight: 600; color: var(--theme-accent); background: color-mix(in srgb, var(--theme-accent) 10%, transparent);
+                    border: 1px solid color-mix(in srgb, var(--theme-accent) 25%, transparent); cursor: pointer; }
+      .bp-ai-chip:hover { background: color-mix(in srgb, var(--theme-accent) 18%, transparent); }
+      .bp-ai-drawer { padding: 0.25rem 0.25rem 1rem; }
+      .bp-ai-drawer__head { display: flex; align-items: flex-start; gap: 0.5rem; color: var(--theme-accent); }
+      .bp-ai-drawer__title { font-weight: 700; color: var(--color-text); }
+      .bp-ai-drawer__urls { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.85rem; }
+      .bp-ai-drawer__url { display: flex; gap: 0.5rem; align-items: center; }
+      .bp-ai-drawer__input { flex: 1 1 auto; min-width: 0; padding: 0.5rem 0.7rem; border-radius: 0.6rem;
+                             border: 1px solid var(--color-border, #e2e8f0); background: var(--color-surface, #fff); font-size: 0.85rem; }
+      .bp-ai-drawer__input:focus { outline: none; border-color: var(--theme-accent); }
+      .bp-ai-drawer__url-x { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+                             width: 1.9rem; height: 1.9rem; border-radius: 0.5rem; color: var(--color-text-muted, #94a3b8);
+                             border: 1px solid var(--color-border, #e2e8f0); background: var(--color-surface, #fff); cursor: pointer; }
+      .bp-ai-drawer__url-x:hover { color: var(--color-text); border-color: var(--color-text-muted, #94a3b8); }
+      .bp-ai-drawer__url-actions { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.15rem; }
+      .bp-ai-drawer__addurl { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.8rem; font-weight: 600;
+                              color: var(--theme-accent); background: none; border: none; padding: 0.2rem 0; cursor: pointer; }
+      .bp-ai-drawer__addurl:disabled { opacity: 0.5; cursor: default; }
+      .bp-ai-drawer__label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; color: var(--color-text-muted, #94a3b8); }
+      .bp-ai-drawer__imgs { display: flex; gap: 0.4rem; margin: 0.5rem 0 0.75rem; flex-wrap: wrap; }
+      .bp-ai-drawer__img { width: 4.5rem; height: 4.5rem; object-fit: cover; border-radius: 0.5rem; border: 1px solid var(--color-border, #e2e8f0); }
+      .bp-ai-drawer__name { font-weight: 700; color: var(--color-text); margin-top: 0.25rem; }
+      .bp-ai-drawer__price { color: var(--color-price, #be185d); font-weight: 600; font-size: 0.9rem; }
+      .bp-ai-drawer__specs { display: flex; flex-direction: column; gap: 0.25rem; }
+      .bp-ai-drawer__spec { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.8rem;
+                            padding: 0.25rem 0; border-bottom: 1px solid var(--color-border, #f1f5f9); }
+      .bp-ai-drawer__actions { display: flex; gap: 0.5rem; }
+      .bp-ai-drawer__chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.4rem; }
+      .bp-ai-drawer__chip { font-size: 0.78rem; padding: 0.2rem 0.55rem; border-radius: 999px;
+                            background: var(--color-surface-sunken, #f1f5f9); border: 1px solid var(--color-border, #e2e8f0); }
     `,
   ],
 })
@@ -909,12 +1109,22 @@ export class QuickViewDialogComponent {
    *  the first real change so the host knows a draft is no longer empty (keep it even on a plain X). */
   readonly commit = output<void>();
   readonly cancel = output<void>();
+  /** pV2-STORE-GUIDED-CREATE-01 — a brand-new (id-less) item's OPTION setup, emitted on Save so the
+   *  host can persist it: `attributes` (packages_meta) + `unit`/`timeUnit` fold into the create body,
+   *  and the `variants` / `bundleParts` child rows are saved against the new id AFTER create. A draft
+   *  can't self-persist options (flushSell needs an id), so without this a new item's options were
+   *  dropped on Save (Liam 2026-12-16). */
+  readonly draftOptions = output<DraftOptions>();
   /** Which field is mid-edit, and its live buffer. */
   protected readonly editingField = signal<string | null>(null);
   protected readonly editBuf = signal('');
   /** Optimistic overrides layered over the (host-owned) item until it refreshes; resets
    *  whenever the entry item changes. */
   private readonly localEdits = linkedSignal<Record<string, unknown>>(() => { this.item(); return {}; });
+  /** Optimistic attributes override — AI Assist "fill from a web page" writes the merged attributes
+   *  here so the spec cards reflect the fill immediately (there's no localEdits layer for the
+   *  attributes bag). Resets when the entry item changes. (pV2-STORE-EXTRACT-PREVIEW-01) */
+  private readonly localAttributes = linkedSignal<Record<string, unknown> | null>(() => { this.item(); return null; });
   /** Preview toggle (owner Quick Edit) — flips the whole surface to the READ-ONLY shopper Quick
    *  View so the owner can see exactly what a buyer sees, then back to edit (Liam 2026-12-15). */
   protected readonly previewMode = signal(false);
@@ -929,7 +1139,21 @@ export class QuickViewDialogComponent {
     // Flush any pending (debounced) Options save before closing — there's no "Done" tick on the
     // Options panel any more, so Save is what commits a just-picked style (Liam 2026-12-15).
     if (this.sellSaveTimer) { clearTimeout(this.sellSaveTimer); this.sellSaveTimer = null; }
-    if (this.sellDirty && this.sellHydrated) { await this.flushSell(); }
+    const it = this.displayItem();
+    if (it?.id) {
+      // Real item — self-persists its options via the debounced flush.
+      if (this.sellDirty && this.sellHydrated) { await this.flushSell(); }
+    } else {
+      // Brand-new draft — it has no id yet, so hand the option setup to the host to persist after
+      // it creates the row (otherwise the picked options are lost on Save).
+      this.draftOptions.emit({
+        attributes: { ...((it?.attributes as Record<string, unknown>) ?? {}), packages_meta: this.sellPackagesMeta() },
+        unit: this.sellUnit() || null,
+        timeUnit: this.sellTimeUnit() || null,
+        variants: childRowsToPayload(this.sellPackages()),
+        bundleParts: childRowsToPayload(this.sellBundleParts()),
+      });
+    }
     this.commit.emit();
   }
   /** Inline edit is allowed only on an editable surface AND for the active org's own item — and not
@@ -1032,6 +1256,115 @@ export class QuickViewDialogComponent {
    *  grid behind refreshes, WITHOUT flashing the open dialog mid-edit (Liam 2026-12-11). */
   private editsMade = false;
 
+  // ── AI Assist — fill this item from a product web page (pV2-STORE-EXTRACT-PREVIEW-01) ──
+  /** Shown for any editable item — a brand-new draft OR an existing one — to Ballpark staff only
+   *  (mirrors the AI Assist tab's restriction: canAiAssist implies isPlatformStaff in both its
+   *  branches, and the self-serve extract mount's gate), so the button never appears for someone
+   *  the server will refuse. On a draft the filled fields ride into the item on Save (via patch). */
+  protected readonly canUseAiAssist = computed(() => this.canInlineEdit() && this.auth.isPlatformStaff());
+  /** The drawer open flag + the URL box + the in-flight / error / result state. Modeled on the
+   *  bulk AI Assist panel, stripped to ONE item: paste → Analyse → review the fields → Use. */
+  protected readonly aiDrawerOpen = signal(false);
+  /** One or more product-page URLs. Row 0 is the common single-URL path; extra rows let the user
+   *  combine same-product colour/size pages into ONE item with a variant dimension (Entry A). */
+  protected readonly aiUrls = signal<string[]>(['']);
+  protected readonly aiBusy = signal(false);
+  protected readonly aiError = signal<string | null>(null);
+  protected readonly aiResult = signal<ExtractPreview | null>(null);
+  /** How many rows actually have a URL — drives the button label (Analyse vs Combine) + enabled. */
+  protected readonly aiUrlCount = computed(() => this.aiUrls().filter((u) => u.trim()).length);
+  protected setAiUrl(i: number, v: string): void { this.aiUrls.update((a) => a.map((u, x) => (x === i ? v : u))); }
+  protected addAiUrlRow(): void { if (this.aiUrls().length < 8) this.aiUrls.update((a) => [...a, '']); }
+  protected removeAiUrlRow(i: number): void { this.aiUrls.update((a) => (a.length > 1 ? a.filter((_, x) => x !== i) : a)); }
+  /** The five descriptive groups found, as flat rows for the review list (price_tiers shown
+   *  separately, not as a spec row). */
+  protected readonly aiGroupRows = computed<Array<{ label: string; value: string }>>(() => {
+    const a = this.aiResult()?.attributes ?? {};
+    return Object.entries(a)
+      .filter(([k, v]) => k !== 'price_tiers' && Array.isArray(v))
+      .flatMap(([, v]) => v as Array<{ label: string; value: string }>);
+  });
+  /** Volume tiers found on the page (guide pricing), for the review list. */
+  protected readonly aiTiers = computed<Array<{ min: number; max: number | null; price: number }>>(() => {
+    const t = this.aiResult()?.attributes?.['price_tiers'];
+    return Array.isArray(t) ? (t as Array<{ min: number; max: number | null; price: number }>) : [];
+  });
+  protected openAiAssist(): void {
+    this.aiError.set(null);
+    this.aiResult.set(null);
+    this.aiUrls.set(['']);
+    this.aiDrawerOpen.set(true);
+  }
+  /** Analyse the URL(s) → the read-only field set (no write). One URL = a plain preview; several =
+   *  a merged item (stem name + a variant dimension), via the same merge-preview endpoint. */
+  protected runAiPreview(): void {
+    const urls = this.aiUrls().map((u) => u.trim()).filter(Boolean);
+    if (!urls.length || this.aiBusy()) return;
+    this.aiBusy.set(true);
+    this.aiError.set(null);
+    this.aiResult.set(null);
+    this.extract.mergePreview('/api/organisation/extract', urls).subscribe({
+      next: (r) => { this.aiResult.set(r); this.aiBusy.set(false); },
+      error: (e: unknown) => {
+        this.aiBusy.set(false);
+        this.aiError.set((e as { error?: { error?: string } })?.error?.error
+          || (urls.length > 1 ? 'Couldn’t read those pages — check they’re product URLs and try again.'
+                              : 'Couldn’t read that page — check it’s a product URL and try again.'));
+      },
+    });
+  }
+  /** Apply the previewed fields to THIS item (overwrite) — optimistic buffers so the dialog
+   *  reflects it at once, then persist (patchFields) + images. Variants/options are not filled
+   *  (first pass). The item must exist (existing-item scope). */
+  protected applyPreview(): void {
+    const r = this.aiResult();
+    const it = this.displayItem();
+    if (!r || !it) return;   // draft (no id) is fine — persist() emits a patch the host folds into create
+    // Only overwrite what the page actually gave — never wipe a price/description the page lacked.
+    const scalar: Record<string, unknown> = { name: r.name, unit: r.unit };
+    if (r.description != null) scalar['description'] = r.description;
+    if (r.base_price != null) scalar['base_price'] = r.base_price;
+    // Optimistic display buffers (name / description / price / unit all read localEdits).
+    this.localEdits.update((m) => ({ ...m, ...scalar }));
+    this.pName.set(r.name);
+    if (r.description != null) this.pDesc.set(r.description);
+    // Merge the descriptive groups + volume tiers over the item's attributes (fill = overwrite
+    // those keys, keep _source / anything else) — optimistic (localAttributes) + persisted.
+    const merged = { ...((it.attributes as Record<string, unknown>) ?? {}), ...r.attributes };
+    // Options → variant child rows (fill = replace). The dialog's variant model is child rows, so
+    // convert the flat {name, price} list (price>0 = upcharge, 0 = included) — the same shape the
+    // sell editor produces. Existing item: saveVariants now; draft: carried by draftOptions on Save.
+    if (r.options?.length) {
+      const rows = r.options.map((o) => ({
+        ...blankChildRow(),
+        name: o.name,
+        cost: o.price ? String(o.price) : '',
+        images: (o.images ?? []).map((im, i) => ({ url: im.url, focalX: 50, focalY: 50, is_hero: i === 0 })),
+      }));
+      this.sellPackages.set(rows);
+      this.sellSelectedPackage.set(0);
+      this.sellPackagesMeta.update((m) => ({ ...m, label: r.option_label || 'Option' }));
+      this.sellHydrated = true;                    // replacing wholesale — no need to fetch current variants
+      this.sellDirty = true;
+      this.refreshLocalChildren(it.id ?? '');      // picker shows the options immediately
+      merged['packages_meta'] = this.sellPackagesMeta();
+      if (it.id) {
+        firstValueFrom(this.store.saveVariants(it.id, childRowsToPayload(rows)))
+          .then((saved) => this.foldChildIds(this.sellPackages, saved))
+          .catch(() => { /* keep optimistic; the close-time refresh reconciles */ });
+      }
+    }
+    this.localAttributes.set(merged);
+    // The read-only Volume card reads localEdits['price_tiers'] optimistically (tiers computed),
+    // so mirror the tiers there too — else the card lags until a reload.
+    if (Array.isArray(r.attributes['price_tiers'])) this.localEdits.update((m) => ({ ...m, price_tiers: r.attributes['price_tiers'] }));
+    this.persist({ ...scalar, attributes: merged });
+    // Photos: only when the page gave some AND the item allows photo edits (approved items lock them).
+    const urls = (r.images ?? []).map((im) => im.url).filter(Boolean);
+    if (urls.length && this.canEditPhotos()) this.saveImageUrls(urls);
+    this.aiDrawerOpen.set(false);
+  }
+
   // ── Image editing — reuses the edit-item page's Main-image drawer + picker ──
   /** Photos edit on a draft/own item only — approved items lock photos (same rule as the
    *  edit page: "duplicate to change them"), so hide the affordance there. */
@@ -1040,6 +1373,10 @@ export class QuickViewDialogComponent {
   /** When the drawer edits a specific OPTION's photo, this holds that option's name (captured at
    *  open, so a selection change mid-drawer can't retarget the save); null = the item gallery. */
   protected readonly imageTarget = signal<string | null>(null);
+  /** 'cover' = edit the current hero/cover (the picked image becomes the cover); 'add' = add a NEW
+   *  image that KEEPS the existing cover (the pick is appended to the end). The "+" slots open 'add';
+   *  the hero image / pencil open 'cover'. Without this every "+" acted as a cover replace. */
+  protected readonly imageMode = signal<'cover' | 'add'>('cover');
   protected readonly imageTabs: PickerTab[] = ['upload', 'find'];
   /** The item's image URLs, with any optimistic local edit layered over the read model. */
   protected readonly dImageUrls = computed<string[]>(() => {
@@ -1051,9 +1388,16 @@ export class QuickViewDialogComponent {
   /** The cover currently in focus (hero) — what the picker shows as "current". For an option
    *  target it's that option's current cover; otherwise the hero. */
   protected readonly editCoverUrl = computed<string | null>(() => {
+    if (this.imageMode() === 'add') return null;   // adding a NEW image → picker starts empty, not on the cover
     const target = this.imageTarget();
     if (target) return this.optionImageUrls(target)[0] ?? null;
     return this.heroImage();
+  });
+  /** Drawer title reflects add-vs-cover so a "+" doesn't read as "Main image". */
+  protected readonly imageDrawerTitle = computed<string>(() => {
+    const t = this.imageTarget();
+    if (this.imageMode() === 'add') return t ? `Add ${t} photo` : 'Add image';
+    return t ? `${t} photo` : 'Main image';
   });
   /** The option's image URLs (cover first) from the hydrated sell rows, else the display child. */
   private optionImageUrls(name: string): string[] {
@@ -1065,14 +1409,15 @@ export class QuickViewDialogComponent {
       : [];
   }
   /** Open the image drawer against the selected OPTION (when one is picked) or the item gallery. */
-  protected openImageDrawer(kind: 'item' | 'option'): void {
+  protected openImageDrawer(kind: 'item' | 'option', mode: 'cover' | 'add' = 'cover'): void {
     this.imageTarget.set(kind === 'option' ? (this.optionEditing() ?? this.selectedChild()?.name ?? null) : null);
+    this.imageMode.set(mode);
     this.imageDrawerOpen.set(true);
   }
   /** Set an option's gallery (cover = position 0) and persist via saveVariants; jump the hero. */
   private async applyChildImage(value: string, urls: string[]): Promise<void> {
     const it = this.displayItem();
-    if (!it?.id) return;
+    if (!it) return;
     await this.ensureSellHydrated();
     const rows = [...this.sellPackages()];
     const idx = rows.findIndex((r) => r.name.trim() === value.trim());
@@ -1081,8 +1426,9 @@ export class QuickViewDialogComponent {
     rows[idx] = { ...rows[idx], images };
     this.sellPackages.set(rows);
     this.editsMade = true;
-    this.refreshLocalChildren(it.id);                                // option's image now in the gallery
+    this.refreshLocalChildren(it.id ?? '');                          // option's image now in the gallery
     if (urls[0]) { const i = this.heroGallery().indexOf(urls[0]); if (i >= 0) this.heroIdx.set(i); }
+    if (!it.id) return;                                              // draft → local only; the image rides into the item on Save (childRowsToPayload carries images)
     firstValueFrom(this.store.saveVariants(it.id, childRowsToPayload(rows)))
       .then((saved) => this.foldChildIds(this.sellPackages, saved))
       .catch(() => { /* keep optimistic; the close-time refresh reconciles */ });
@@ -1104,20 +1450,63 @@ export class QuickViewDialogComponent {
     const images: GalleryImage[] = urls.map((url, i) => ({ url, focalX: 50, focalY: 50, is_hero: i === 0 }));
     this.persist({ images });
   }
+  // ── Quick drop-zone upload (thumb row) — drag/browse straight onto the gallery, no drawer ──
+  protected readonly quickUploading = signal(false);
+  protected readonly quickDragOver = signal(false);
+  protected onQuickDrag(e: Event, over: boolean): void { e.preventDefault(); this.quickDragOver.set(over); }
+  protected onQuickDrop(e: DragEvent): void {
+    e.preventDefault();
+    this.quickDragOver.set(false);
+    const files = e.dataTransfer?.files;
+    if (files?.length) void this.quickUpload(files);
+  }
+  protected onQuickFiles(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    if (input.files?.length) void this.quickUpload(input.files);
+    input.value = '';                                   // allow re-picking the same file
+  }
+  /** Upload each dropped/chosen image and APPEND the new URLs to the gallery (option-aware); the
+   *  existing cover stays the cover (matches the picker's "add" semantics). */
+  private async quickUpload(files: FileList): Promise<void> {
+    const imgs = Array.from(files).filter((f) => f.type.startsWith('image/') && f.size <= 10 * 1024 * 1024);
+    if (!imgs.length) return;
+    this.quickUploading.set(true);
+    try {
+      const urls: string[] = [];
+      for (const f of imgs) {
+        try { const { url } = await firstValueFrom(this.media.upload(f, 'item')); urls.push(url); }
+        catch (err) { console.warn('[quick-view] image upload failed', err); }
+      }
+      if (!urls.length) return;
+      const target = this.optionEditing();
+      if (target) {
+        await this.applyChildImage(target, [...this.optionImageUrls(target), ...urls]);
+      } else {
+        this.saveImageUrls([...this.dImageUrls(), ...urls]);
+      }
+    } finally {
+      this.quickUploading.set(false);
+    }
+  }
   /** Picker chose an image → promote it to cover (position 0), keep the rest. Routes to the option
    *  when the drawer was opened against one (add child image), else the item gallery. */
   protected onPickImage(r: PickerResult): void {
     this.imageDrawerOpen.set(false);
     if (r.type !== 'image' || !r.url) return;
+    const adding = this.imageMode() === 'add';   // add = keep the existing cover, append the pick
     const target = this.imageTarget();
     if (target) {
-      const rest = this.optionImageUrls(target).filter((u) => u !== r.url);
-      void this.applyChildImage(target, [r.url, ...rest]);
+      const others = this.optionImageUrls(target).filter((u) => u !== r.url);
+      void this.applyChildImage(target, adding ? [...others, r.url] : [r.url, ...others]);
       return;
     }
-    const rest = this.dImageUrls().filter((u) => u !== r.url);
-    this.saveImageUrls([r.url, ...rest]);
-    this.heroIdx.set(0);
+    const others = this.dImageUrls().filter((u) => u !== r.url);
+    if (adding) {
+      this.saveImageUrls([...others, r.url]);     // new image at the END — the current cover stays the cover
+    } else {
+      this.saveImageUrls([r.url, ...others]);     // editing the cover → the picked image becomes the hero
+      this.heroIdx.set(0);
+    }
   }
   /** Picker removed the current image → drop the cover; next image (if any) takes over. */
   protected onRemoveImage(): void {
@@ -1442,6 +1831,19 @@ export class QuickViewDialogComponent {
     const vals = new Set(Object.values(combo.values));
     return this.variantChildren().find((c) => vals.has(c.name)) ?? null;
   });
+  /** The attributes the spec cards render. When a child/variant is PICKED, show that child's
+   *  own describe-groups (measurements/specs etc.) — it carries a full `attributes` JSONB, same
+   *  as when the child is opened directly — so the cards track the selection instead of staying
+   *  on the parent. Fall back to the parent when nothing is picked, or when the picked child has
+   *  no populated groups of its own (so a bare child still shows the parent's shared specs).
+   *  (Liam 2026-12-16 — selecting a child showed only its description, not its details.) */
+  protected readonly specAttributes = computed<Record<string, unknown> | null>(() => {
+    const childAttrs = (this.selectedChild()?.attributes as Record<string, unknown> | null) ?? null;
+    const hasGroups = !!childAttrs && ATTRIBUTE_GROUP_KEYS.some(
+      (k) => Array.isArray(childAttrs[k]) && (childAttrs[k] as unknown[]).length > 0,
+    );
+    return hasGroups ? childAttrs : (this.localAttributes() ?? this.displayItem()?.attributes ?? null);
+  });
   /** The Ballpark ID shown in the footer: the SELECTED child's own BPIN when a variant/package is
    *  picked, else the parent's. Opening unselected shows the parent's id (Liam 2026-12-15). */
   protected readonly displayBpin = computed<string | null>(() => this.selectedChild()?.bpin ?? this.displayItem()?.bpin ?? null);
@@ -1498,7 +1900,7 @@ export class QuickViewDialogComponent {
    *  (packages_meta) are re-saved too, not just the children (Liam 2026-12-15). */
   protected async onOptionAdd(e: { name: string; price: string }): Promise<void> {
     const it = this.displayItem();
-    if (!it?.id) return;
+    if (!it) return;
     await this.ensureSellHydrated();
     const name = e.name.trim();
     if (!name) return;
@@ -1506,21 +1908,21 @@ export class QuickViewDialogComponent {
     if (rows.some((r) => r.name.trim() === name)) return;      // a same-named option already exists
     rows.push({ ...blankChildRow(), name, cost: this.cleanMoney(e.price) });
     this.sellPackages.set(rows);
-    this.refreshLocalChildren(it.id);
-    this.onSellChanged();                                       // saves children + packages_meta + unit
+    this.refreshLocalChildren(it.id ?? '');
+    this.onSellChanged();                                       // real item: saves children + meta + unit; draft: no-op
   }
   /** Delete an option (its current name) — drop the child row; the shared save soft-deletes it while
    *  preserving the group label + sell mode. */
   protected async onOptionDelete(value: string): Promise<void> {
     const it = this.displayItem();
-    if (!it?.id) return;
+    if (!it) return;
     await this.ensureSellHydrated();
     const rows = this.sellPackages().filter((r) => r.name.trim() !== value.trim());
     this.sellPackages.set(rows);
     this.optionEditing.set(null);
     this.chosenCombo.set(null);                                // the deleted option is gone → parent view
-    this.refreshLocalChildren(it.id);
-    this.onSellChanged();                                       // saves children + packages_meta + unit
+    this.refreshLocalChildren(it.id ?? '');
+    this.onSellChanged();                                       // real item: saves children + meta + unit; draft: no-op
   }
   /** Apply an edit to the option whose CURRENT name is `value`: update whichever of name / price /
    *  description were given, on the full ChildRow, then persist (saveVariants) — ONE save for the
@@ -1529,7 +1931,7 @@ export class QuickViewDialogComponent {
    *  time) are preserved. Both name and price arrive together, so a rename can't lose the reprice. */
   private async applyChildEdit(value: string, changes: { name?: string; price?: string; description?: string }): Promise<void> {
     const it = this.displayItem();
-    if (!it?.id) return;
+    if (!it) return;
     await this.ensureSellHydrated();
     const rows = [...this.sellPackages()];
     const idx = rows.findIndex((r) => r.name.trim() === value.trim());
@@ -1566,10 +1968,34 @@ export class QuickViewDialogComponent {
     rows[idx] = row;
     this.sellPackages.set(rows);
     this.editsMade = true;
-    this.refreshLocalChildren(it.id);                                // show the edit immediately
+    this.refreshLocalChildren(it.id ?? '');                          // show the edit immediately
+    if (!it.id) return;                                              // draft → local only; saved on Save (draftOptions)
     firstValueFrom(this.store.saveVariants(it.id, childRowsToPayload(rows)))
       .then((saved) => this.foldChildIds(this.sellPackages, saved))
       .catch(() => { /* keep optimistic; the close-time refresh reconciles */ });
+  }
+  /** ✓ on the Options setup card — CONFIRM the picked options so they can be configured. Reflecting
+   *  the sell rows into the optimistic children flips hasVariantDims() true, which swaps the "pick
+   *  options" card for the per-option picker (price / description, per-chip ✓/✕). A draft has no row,
+   *  so nothing is written now — the options ride into the item on Save (draftOptions); a real item
+   *  persists immediately via the quiet sell save (Liam 2026-12-16). */
+  protected confirmOptionsSetup(): void {
+    const it = this.displayItem();
+    if (!it) return;
+    this.refreshLocalChildren(it.id ?? '');
+    if (it.id) this.onSellChanged();
+  }
+  /** ✕ on the Options setup card — discard the picked options and return to an option-less setup. */
+  protected cancelOptionsSetup(): void {
+    const it = this.displayItem();
+    this.sellPackages.set([]);
+    this.sellBundleParts.set([]);
+    this.sellPackagesMeta.set({ label: 'Package', presentation: 'buttons', select: 'one', soldAs: '' });
+    this.sellSelectedPackage.set(0);
+    this.localChildren.set(null);
+    this.optionEditing.set(null);
+    this.chosenCombo.set(null);
+    if (it?.id) this.onSellChanged();
   }
   /** Rebuild the optimistic children override from the current sell state (packages + bundle). */
   private refreshLocalChildren(id: string): void {
@@ -1654,6 +2080,8 @@ export class QuickViewDialogComponent {
   private readonly auth = inject(AuthService);
   private readonly store = inject(StoreItemService);
   private readonly api = inject(ApiService);
+  private readonly extract = inject(CatalogueExtractClient);
+  private readonly media = inject(MediaService);
   /** Codelist resources backing the sell-mode editor's unit/size dropdowns (declared after `api`). */
   private readonly unitsRes = this.api.getResource<{ code: string; label: string }[]>('/api/codelists/item_unit/values');
   private readonly timeUnitsRes = this.api.getResource<{ code: string; label: string }[]>('/api/codelists/time_unit/values');
@@ -1822,7 +2250,15 @@ export class QuickViewDialogComponent {
     // pV2-STORE-BUNDLE-01 — bundle-part covers too (a bundle mixes a lifestyle render + part shots).
     const bm = variantMatrixFor(null, this.bundleChildren());
     const sm = variantMatrixFor(null, this.spaceChildren());
-    const imgs = [...gallery, ...allVariantImages(m), ...allVariantImages(am), ...allVariantImages(bm), ...allVariantImages(sm)].filter((u): u is string => !!u);
+    // The matrix keeps only each value's COVER, so a variant's extra photos (e.g. a combined
+    // colour page's full gallery) never reached the carousel — the item gallery's photos showed
+    // in full but a variant contributed just its cover ("the 2nd item doesn't take all the
+    // images", Liam 2026-12-16). Fold in every child's FULL gallery so all photos are browsable
+    // (this is what allVariantImages' doc already intends — "every distinct variant-value image").
+    const childGalleries = [
+      ...this.variantChildren(), ...this.addonChildren(), ...this.bundleChildren(), ...this.spaceChildren(),
+    ].flatMap((c) => (Array.isArray(c.images) ? c.images : []).map((im) => im?.url));
+    const imgs = [...gallery, ...allVariantImages(m), ...allVariantImages(am), ...allVariantImages(bm), ...allVariantImages(sm), ...childGalleries].filter((u): u is string => !!u);
     return [...new Set(imgs)];
   });
   /** The gallery the hero + nav page through. While editing an option, it's scoped to THAT option's

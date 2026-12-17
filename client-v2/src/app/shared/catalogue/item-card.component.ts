@@ -515,9 +515,11 @@ export class ItemCardComponent {
     }
     return null;
   });
-  /** "+" button label — "Select options" for variant items, else the quote toggle. */
+  /** "+" button label — for variant items, "Select <group label>" (e.g. "Select Colour",
+   *  "Select Package") so the hover matches how the supplier named the group, instead of a
+   *  generic "Select options" (Liam 2026-12-15); else the quote toggle. */
   protected readonly quoteBtnLabel = computed(() =>
-    this.hasVariantDims() ? 'Select options' : (this.quoted() ? 'Added to Quote' : 'Add to Quote')
+    this.hasVariantDims() ? 'Select ' + this.packageLabel() : (this.quoted() ? 'Added to Quote' : 'Add to Quote')
   );
 
   protected onQuoteClick(e: Event): void {

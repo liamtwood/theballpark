@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { CatalogueItem } from '../../shared/catalogue/catalogue.types';
-import { QuickViewDialogComponent } from './quick-view-dialog.component';
+import { QuickViewDialogComponent, DraftOptions } from './quick-view-dialog.component';
 
 /**
  * pV2-STORE-QUICKEDIT-01 — the supplier "Quick edit" dialog.
@@ -25,6 +25,7 @@ import { QuickViewDialogComponent } from './quick-view-dialog.component';
       [canManage]="true"
       [showAdd]="false"
       (patch)="patch.emit($event)"
+      (draftOptions)="draftOptions.emit($event)"
       (commit)="commit.emit()"
       (cancel)="cancel.emit()"
       (close)="close.emit()" />
@@ -35,6 +36,8 @@ export class QuickEditDialogComponent {
   readonly close = output<void>();
   /** An id-less draft's inline edits (guided create holds them); real items self-persist. */
   readonly patch = output<Record<string, unknown>>();
+  /** A new draft's option setup (variants/bundle + unit/attributes) — the host persists it on create. */
+  readonly draftOptions = output<DraftOptions>();
   /** Save (keep + close). */
   readonly commit = output<void>();
   /** Cancel / dismiss — the host drops a brand-new quick-add draft so it never lingers. */

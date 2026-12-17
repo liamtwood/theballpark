@@ -18,6 +18,10 @@ const GROUPS: { key: string; title: string; icon: string }[] = [
   { key: 'ids', title: 'Identifiers', icon: 'hash' }, // SKU/MPN/GTIN/product id (vendor + agent key)
 ];
 
+/** The describe-group keys these cards render. Exported so callers (e.g. the Quick View,
+ *  deciding whether a selected child has its own specs to show) test the same set. */
+export const ATTRIBUTE_GROUP_KEYS = GROUPS.map((g) => g.key);
+
 @Component({
   selector: 'app-item-attribute-cards',
   changeDetection: ChangeDetectionStrategy.OnPush,

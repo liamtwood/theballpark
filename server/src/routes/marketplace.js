@@ -130,6 +130,28 @@ router.get('/categories', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/marketplace/categories/tree — the FULL active catalogue taxonomy as a flat
+// list (id + parentId at every level), NO counts. Powers the owner's My Shop rail
+// "Show all categories" so a supplier can file an item under a category they don't yet
+// stock; the public browse rails stay item-scoped. Node set matches what /categories +
+// /categories/:id/subcategories already expose (deleted_at IS NULL, status active), so
+// no new surface — taxonomy is platform-public, org-agnostic reference data. Registered
+// ABOVE the /categories/:id routes so "tree" isn't captured as an :id.
+router.get('/categories/tree', async (_req, res, next) => {
+  try {
+    const r = await pool.query(
+      `SELECT id, parent_id, name, tagline, icon_name, sort_order
+         FROM categories
+        WHERE deleted_at IS NULL AND status = 'active'
+        ORDER BY sort_order ASC NULLS LAST, name ASC`
+    );
+    res.json(r.rows.map((c) => ({
+      id: c.id, name: c.name, parentId: c.parent_id,
+      tagline: c.tagline ?? null, iconName: c.icon_name ?? null, sortOrder: c.sort_order ?? null,
+    })));
+  } catch (err) { next(err); }
+});
+
 // pV2-BUILDUP-03 — cost-group categories for the build-up/estimate panel: the
 // ACTIVE children of the top-level "Component" category (by name), with NO
 // item-count filter (components are child items, so these always count 0 and the

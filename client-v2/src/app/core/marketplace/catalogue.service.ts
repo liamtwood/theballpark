@@ -5,6 +5,7 @@ import {
   CatalogueItem,
   CatalogueSupplier,
   CategoryInfo,
+  CategoryTreeNode,
   CategoryUpdate,
   FavouriteIds,
   ItemsQuery,
@@ -92,6 +93,14 @@ export class CatalogueService {
   subcategories(categoryId: string, status?: string | null): Promise<CategoryInfo[]> {
     const url = `/api/marketplace/categories/${categoryId}/subcategories${status ? `?status=${encodeURIComponent(status)}` : ''}`;
     return this.cached(url, () => this.api.get<CategoryInfo[]>(url));
+  }
+
+  /** The FULL active catalogue taxonomy as a flat list (id + parentId at every level),
+   *  NO counts — STRUCTURE only. Powers the owner's My Shop rail "Show all categories"
+   *  so a supplier can file an item under a category they don't yet stock; the rail
+   *  overlays this supplier's own counts. Cached + rev-busted like the rest. */
+  categoryTree(): Promise<CategoryTreeNode[]> {
+    return this.cached('/api/marketplace/categories/tree', () => this.api.get<CategoryTreeNode[]>('/api/marketplace/categories/tree'));
   }
 
   /** pV2-BUILDUP-03 — cost-group categories (the active children of the top-level

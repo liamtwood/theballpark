@@ -18,6 +18,18 @@ export interface CategoryInfo {
   count: number;
 }
 
+/** A node in the FULL active catalogue taxonomy (flat, parentId at every level), as
+ *  served by GET /api/marketplace/categories/tree. No counts — it carries STRUCTURE
+ *  only; the owner's My Shop rail overlays this supplier's own counts. */
+export interface CategoryTreeNode {
+  id: string;
+  name: string;
+  parentId: string | null;
+  tagline: string | null;
+  iconName: string | null;
+  sortOrder: number | null;
+}
+
 /** PATCH /api/marketplace/categories/:id body (platform admins). */
 export interface CategoryUpdate {
   name?: string;

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, resource, signal, viewChild } from '@angular/core';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { LucideAngularModule } from 'lucide-angular';
 import { ToastModule } from 'primeng/toast';
@@ -9,8 +9,9 @@ import { CatalogueService } from '../../core/marketplace/catalogue.service';
 import { FavouritesStore } from '../../core/marketplace/favourites.store';
 import { MarketplaceStore } from '../marketplace/marketplace-store';
 import { MarketplaceWorkspaceComponent } from '../marketplace/marketplace-workspace.component';
-import { QuickViewDialogComponent } from '../marketplace/quick-view-dialog.component';
+import { QuickViewDialogComponent, DraftOptions } from '../marketplace/quick-view-dialog.component';
 import { QuickEditDialogComponent } from '../marketplace/quick-edit-dialog.component';
+import { forkJoin, Observable } from 'rxjs';
 import { CatalogueItem } from '../../shared/catalogue/catalogue.types';
 import { StoreItemService, StoreItemWrite } from '../../core/store/store-item.service';
 import { CatalogueGridComponent } from '../../shared/catalogue/catalogue-grid.component';
@@ -39,7 +40,6 @@ const WHATS_HOT = "What's Hot";
   selector: 'app-supplier-detail',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    RouterLink,
     LucideAngularModule,
     PageHeroComponent,
     HScrollComponent,
@@ -71,16 +71,17 @@ const WHATS_HOT = "What's Hot";
         <app-page-hero align="block" [eyebrow]="heroEyebrow()" [back]="heroBack()" [title]="sup.name" [subtitle]="sup.city ?? ''">
           <div hero-actions class="flex items-center gap-3">
             @if (isOwner() && tab() === 'store') {
-              <!-- pV2-STORE-01 — owner manages their own shop here. Only on the My Shop
-                   (store) tab, not Profile / Shopfront (Liam 2026-11-02). -->
-              <a [routerLink]="['/store/items/new']" [queryParams]="newProductParams()" class="bp-btn-grad">
-                <lucide-icon name="plus" [size]="15" /> Add product
-              </a>
-              <!-- pV2-STORE-QUICKEDIT-01 (prototype) — quick-add: mint a draft and open it
-                   straight in the Quick Edit dialog, instead of the full editor page. -->
-              <button type="button" class="bp-btn-outline" aria-label="Quick add product" title="Quick add"
-                      [disabled]="quickAddBusy()" (click)="openQuickAdd()">
+              <!-- pV2-STORE-01 / pV2-STORE-QUICKEDIT-01 — owner's sole "add product" here (the
+                   separate full-editor link was dropped, Liam 2026-12-17). Only on the My Shop
+                   (store) tab, not Profile / Shopfront. Quick-add mints a draft and opens it
+                   straight in the Quick Edit dialog. Gated on a selected rail category: with no
+                   category the standard-primary button self-explains ("Select a category first",
+                   disabled); once one is picked it collapses to the icon-only +. No hover needed. -->
+              <button type="button" class="bp-btn--primary" aria-label="Add product"
+                      [disabled]="quickAddBusy() || !quickAddCategory()"
+                      (click)="openQuickAdd()">
                 <lucide-icon name="plus" [size]="15" />
+                <span>{{ quickAddCategory() ? 'Add product' : 'Select a category first' }}</span>
               </button>
             } @else if (isAgent()) {
               <button
@@ -230,9 +231,11 @@ const WHATS_HOT = "What's Hot";
               [activeSubId]="store.subcategoryId()"
               [subSubcategories]="storeSubSubcategories()"
               [activeSubSubId]="store.subSubcategoryId()"
+              [moreLabel]="railMoreLabel()"
               (categorySelected)="store.setCategory($event)"
               (subcategorySelected)="store.setSubcategory($event)"
               (subSubcategorySelected)="store.setSubSubcategory($event)"
+              (moreToggled)="toggleLevelExpanded()"
             />
 
             @if (store.parentId()) {
@@ -296,6 +299,7 @@ const WHATS_HOT = "What's Hot";
            dropped, so an abandoned item never lingers as "Untitled item N", Liam 2026-12-15). -->
       <app-quick-edit-dialog [item]="editItem()"
         (patch)="onDraftPatch($event)"
+        (draftOptions)="pendingDraftOptions.set($event)"
         (commit)="closeQuickEdit(false)"
         (cancel)="closeQuickEdit(true)"
         (close)="closeQuickEdit(true)" />
@@ -322,6 +326,38 @@ export class SupplierDetailComponent {
     const params: Record<string, string> = {};
     if (cat) params['category'] = cat;
     return params;
+  });
+  /** Quick add requires an explicit rail category (the deepest selected node) so the minted draft
+   *  lands where the owner is browsing; without one the button self-explains ("Select a category
+   *  first") rather than minting into an arbitrary category (Liam 2026-12-17). */
+  protected readonly quickAddCategory = computed<string | null>(() => this.newProductParams()['category'] ?? null);
+  /** My Shop rail (owner): each level shows the categories you STOCK by default, with a
+   *  "Show more" toggle that reveals the full active taxonomy at THAT level so you can file an
+   *  item under a category you don't yet use (pV2-STORE-CAT-DISPLAY-02, Liam 2026-12-17). The
+   *  toggle lives on every level. Expansion is per node: 'ROOT' = the macro list, else the
+   *  selected node id = its children. A level whose owned view is EMPTY force-expands (never a
+   *  dead-end / blank rail) and shows no toggle — it's already the full set. */
+  private readonly expandedKeys = signal<ReadonlySet<string>>(new Set());
+  /** The node whose children the rail is currently listing: the selected sub (→ sub-subs), else
+   *  the selected macro (→ subs), else ROOT (→ macros). */
+  private readonly currentLevelKey = computed<string>(() => this.store.subcategoryId() ?? this.store.categoryId() ?? 'ROOT');
+  protected toggleLevelExpanded(): void {
+    const key = this.currentLevelKey();
+    this.expandedKeys.update((s) => {
+      const next = new Set(s);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }
+  /** The "Show more / Show fewer" label for the CURRENT level (null ⇒ no toggle). Owner only;
+   *  hidden when there's nothing extra to reveal, and when the owned view is empty (already full). */
+  protected readonly railMoreLabel = computed<string | null>(() => {
+    if (!this.isOwner()) return null;
+    const key = this.currentLevelKey();
+    const full = this.fullRowsFor(key === 'ROOT' ? null : key);
+    const owned = full.filter((r) => r.count > 0).length;
+    if (owned === 0 || full.length <= owned) return null; // already full / nothing extra
+    return this.expandedKeys().has(key) ? 'Show fewer' : 'Show more';
   });
   /** Shared bulk multi-select (pV2-ITEM-BULK-ACTIONS-01) — the My Shop/Shop grid. */
   protected readonly selection = inject(ItemSelectionStore);
@@ -457,6 +493,15 @@ export class SupplierDetailComponent {
       return id ? { id, scope: this.tab() === 'storefront' ? ('public' as const) : null, rev: this.catalogue.rev() } : undefined;
     },
     loader: ({ params }) => this.catalogue.supplierSubcategories(params.id, params.scope),
+  });
+
+  /** The FULL active taxonomy (structure only) for the owner's My Shop rail — lets the
+   *  owner drill into and file items under categories they don't yet stock. Fetched only
+   *  in owner mode; folds catalogue.rev() so a category created elsewhere shows without a
+   *  hard refresh. The rail computeds overlay this supplier's own counts (pV2-STORE-CAT-DISPLAY-02). */
+  protected readonly tree = resource({
+    params: () => (this.isOwner() ? { rev: this.catalogue.rev() } : undefined),
+    loader: () => this.catalogue.categoryTree(),
   });
 
   /** After an extract pull adds items, invalidate the catalogue (bumps rev) so the
@@ -649,9 +694,14 @@ export class SupplierDetailComponent {
    *  if it has a name ("no name, no row"). null ⇒ the dialog is editing an EXISTING item, which
    *  self-persists each edit (so there is nothing to hold and nothing to create on close). */
   private readonly pendingDraft = signal<Partial<StoreItemWrite> | null>(null);
+  /** A brand-new draft's OPTION setup (variants/bundle + unit/attributes), emitted by the dialog on
+   *  Save — a draft can't self-persist options (no id), so we fold unit/attributes into the create
+   *  body and save the child rows against the new id after create (Liam 2026-12-16). */
+  protected readonly pendingDraftOptions = signal<DraftOptions | null>(null);
   private addCategory: string | null = null;
   protected openQuickEdit(itemId: string): void {
     this.pendingDraft.set(null);
+    this.pendingDraftOptions.set(null);
     this.addCategory = null;
     this.editItem.set(this.store.items().find((i) => i.id === itemId) ?? null);
   }
@@ -667,30 +717,56 @@ export class SupplierDetailComponent {
    *  delete). An existing item self-persists, so either way we just close and refresh the grid. */
   protected closeQuickEdit(discard: boolean): void {
     const draft = this.pendingDraft();
+    const opts = this.pendingDraftOptions();
     const cat = this.addCategory;
-    this.editItem.set(null);
     this.pendingDraft.set(null);
+    this.pendingDraftOptions.set(null);
     this.addCategory = null;
-    if (draft !== null) {                         // brand-new, id-less add draft
-      const name = String(draft.name ?? '').trim();
-      if (!discard && name && cat) {              // Save + has a name → create the row now
-        this.quickAddBusy.set(true);
-        this.storeItems.create({ ...draft, name, category_id: cat, approval_status: 'draft' }).subscribe({
-          next: () => { this.quickAddBusy.set(false); this.store.reloadItems(); },
-          error: (err: unknown) => {
-            this.quickAddBusy.set(false);
-            // A genuine duplicate name (409) is the only expected failure now the placeholder is
-            // gone — surface it instead of failing silently (never a phantom row).
-            this.messages.add((err as { status?: number })?.status === 409
-              ? { severity: 'warn', summary: 'That name is already taken', detail: `You already have an item called “${name}”. Give this one a different name.`, life: 6000 }
-              : { severity: 'error', summary: 'Could not create the item', detail: 'Please try again.', life: 6000 });
-            this.store.reloadItems();
-          },
-        });
-      }
-      return;                                     // Cancel / no name → nothing minted, drop silently
+    const name = draft !== null ? String(draft.name ?? '').trim() : '';
+    const willCreate = draft !== null && !discard && !!name && !!cat;
+    if (!willCreate) {
+      // Cancel / no name (draft dropped — nothing minted), or an existing item (self-persisted) —
+      // either way just close and, for an existing item, reflect its edits in the grid.
+      this.editItem.set(null);
+      if (draft === null) this.store.reloadItems();
+      return;
     }
-    this.store.reloadItems();                     // existing item self-persisted; reflect edits
+    // Save on a brand-new draft → create the row, then close. Options can't self-persist on a draft
+    // (no id), so the dialog handed them over: unit + attributes fold into the create body; the
+    // variant/bundle child rows save against the new id once it exists (Liam 2026-12-16).
+    this.editItem.set(null);
+    this.quickAddBusy.set(true);
+    const body: StoreItemWrite = {
+      ...draft!, name, category_id: cat!, approval_status: 'draft',
+      ...(opts ? {
+        attributes: { ...((draft!.attributes as Record<string, unknown>) ?? {}), ...opts.attributes },
+        unit: opts.unit, time_unit: opts.timeUnit,
+      } : {}),
+    };
+    this.storeItems.create(body).subscribe({
+      next: (created) => {
+        const saves: Observable<unknown>[] = [];
+        if (opts?.variants?.length) saves.push(this.storeItems.saveVariants(created.id, opts.variants));
+        if (opts?.bundleParts?.length) saves.push(this.storeItems.saveBundleParts(created.id, opts.bundleParts));
+        // Best-effort children: the row exists either way; a child-save failure just means the grid
+        // reload shows the item without its options rather than a phantom row. invalidate() (not
+        // reloadItems) busts the catalogue session cache AND bumps rev so the grid re-fetches the new
+        // row — reloadItems alone re-ran the loader but hit the cached page, so the item only showed
+        // after a manual refresh (Liam 2026-12-16).
+        const done = () => { this.quickAddBusy.set(false); this.catalogue.invalidate(); };
+        if (saves.length) forkJoin(saves).subscribe({ next: done, error: done });
+        else done();
+      },
+      error: (err: unknown) => {
+        this.quickAddBusy.set(false);
+        // A genuine duplicate name (409) is the only expected failure now the placeholder is
+        // gone — surface it instead of failing silently (never a phantom row).
+        this.messages.add((err as { status?: number })?.status === 409
+          ? { severity: 'warn', summary: 'That name is already taken', detail: `You already have an item called “${name}”. Give this one a different name.`, life: 6000 }
+          : { severity: 'error', summary: 'Could not create the item', detail: 'Please try again.', life: 6000 });
+        this.store.reloadItems();
+      },
+    });
   }
 
   /** pV2-STORE-QUICKEDIT-01 (prototype) — quick-add: create a blank draft in the drilled
@@ -710,6 +786,7 @@ export class SupplierDetailComponent {
     const catName = this.store.categories().find((c) => c.id === cat)?.name ?? null;
     this.addCategory = cat;
     this.pendingDraft.set({});
+    this.pendingDraftOptions.set(null);
     this.editItem.set({
       id: '', bpin: null, name: '',
       description: null, installDescription: null, basePrice: null, unit: null, coverUrl: null,
@@ -719,49 +796,71 @@ export class SupplierDetailComponent {
     } as CatalogueItem);
   }
 
-  /** Drill-down rail: the subcategories of the SELECTED macro, sourced from the
-   *  ORG-SCOPED supplierSubcategories (not the global marketplace endpoint) so
-   *  the rail counts match this supplier's item list (pV2-STORE-CAT-DISPLAY-01).
-   *  Real subcats only, count-scoped (owner sees drafts too, server-side); the
-   *  catch-all/uncategorised items surface at the macro level (cat-only list). */
+  /** A strip row from (id, name, count). Keeps the three rail levels + the two view
+   *  modes in one shape (empty nodes carry count 0; the strip hides a 0 badge). */
+  private toStripRow(id: string, name: string, count: number): CategoryInfo {
+    return { id, name, count, tagline: null, iconName: null, isActive: true, sortOrder: null };
+  }
+
+  /** This supplier's own count per subcategory node (0 when they stock none) — the
+   *  overlay the owner rail puts on the full-taxonomy structure. Catch-all rows excluded
+   *  (they surface at the macro level, not as a drillable node). */
+  private ownedSubCount(): Map<string, number> {
+    return new Map((this.subcats.value() ?? []).filter((s) => !s.isCatchAll).map((s) => [s.id, s.count] as const));
+  }
+
+  /** The FULL active taxonomy rows under a parent (null ⇒ top-level macros), with this
+   *  supplier's own count overlaid (0 where unused). The owner rail's structure at one level. */
+  private fullRowsFor(parentId: string | null): CategoryInfo[] {
+    const tree = this.tree.value() ?? [];
+    if (parentId === null) {
+      const ownedCount = new Map((this.detail.value()?.categories ?? []).map((c) => [c.id, c.count] as const));
+      return tree.filter((n) => n.parentId === null).map((n) => this.toStripRow(n.id, n.name, ownedCount.get(n.id) ?? 0));
+    }
+    const owned = this.ownedSubCount();
+    return tree.filter((n) => n.parentId === parentId).map((n) => this.toStripRow(n.id, n.name, owned.get(n.id) ?? 0));
+  }
+
+  /** Collapse a level to the owned rows unless it's expanded (user toggle) or its owned view is
+   *  empty (force-expand so a drilled-into, unused branch never shows a blank rail). */
+  private levelRows(key: string, full: CategoryInfo[]): CategoryInfo[] {
+    const owned = full.filter((r) => r.count > 0);
+    return this.expandedKeys().has(key) || owned.length === 0 ? full : owned;
+  }
+
+  /** Drill-down rail — the subcategories of the SELECTED macro. OWNER (My Shop): stocked subs by
+   *  default, "Show more" reveals the macro's full active taxonomy (own counts overlaid) so they
+   *  can drill into and add to an unused subcategory. SHOPPER/Shopfront: only subcategories the
+   *  supplier stocks, count-scoped, as before (pV2-STORE-CAT-DISPLAY-01/02). */
   protected readonly storeSubcategories = computed<CategoryInfo[]>(() => {
     const cat = this.store.categoryId();
+    if (!cat) return [];
+    if (this.isOwner()) return this.levelRows(cat, this.fullRowsFor(cat));
     return (this.subcats.value() ?? [])
       .filter((s) => !s.isCatchAll && s.parentId === cat && s.count > 0)
-      .map((s) => ({
-        id: s.id, name: s.name, count: s.count,
-        tagline: null, iconName: null, isActive: true, sortOrder: null,
-      }));
+      .map((s) => this.toStripRow(s.id, s.name, s.count));
   });
 
-  /** 3rd rail level — the selected subcategory's children the supplier has items
-   *  in (the query emits every node in the item's chain, so an L3 node like
-   *  "Chiavari Chair" appears with parentId = its L2). Drills only when non-empty. */
+  /** 3rd rail level — the selected subcategory's children. OWNER: stocked children + "Show more"
+   *  → the full active taxonomy at this level; SHOPPER: only the children the supplier stocks. */
   protected readonly storeSubSubcategories = computed<CategoryInfo[]>(() => {
     const sub = this.store.subcategoryId();
     if (!sub) return [];
+    if (this.isOwner()) return this.levelRows(sub, this.fullRowsFor(sub));
     return (this.subcats.value() ?? [])
       .filter((s) => !s.isCatchAll && s.parentId === sub && s.count > 0)
-      .map((s) => ({
-        id: s.id, name: s.name, count: s.count,
-        tagline: null, iconName: null, isActive: true, sortOrder: null,
-      }));
+      .map((s) => this.toStripRow(s.id, s.name, s.count));
   });
 
-  /** The strip wants CategoryInfo-ish rows — adapt the detail's counts, hiding
-   *  empty categories (matches the marketplace drill-down rail). */
+  /** Top-level rail. OWNER (My Shop): stocked macros by default, "Show more" reveals every active
+   *  top-level macro (own counts overlaid) so they can file an item under a category they've never
+   *  used — consistent with the sub levels (pV2-STORE-CAT-DISPLAY-02). SHOPPER/Shopfront: only the
+   *  macros this supplier stocks, as before. */
   protected storeCategories(sup: SupplierDetail) {
-    return sup.categories
-      .filter((c) => c.count > 0)
-      .map((c) => ({
-        id: c.id,
-        name: c.name,
-        count: c.count,
-        tagline: null,
-        iconName: null,
-        isActive: true,
-        sortOrder: null,
-      }));
+    if (!this.isOwner()) {
+      return sup.categories.filter((c) => c.count > 0).map((c) => this.toStripRow(c.id, c.name, c.count));
+    }
+    return this.levelRows('ROOT', this.fullRowsFor(null));
   }
 
   protected categoryName(sup: SupplierDetail, id: string): string {

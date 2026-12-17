@@ -226,6 +226,9 @@ export class ItemVariantPickerComponent {
   /** A COMMAND counter: each increment tells the picker to commit + close any open chip edit — the
    *  host bumps it when the parent header enters edit, so only one zone edits at a time (Liam 2026-12-15). */
   readonly closeChildEdit = input<number>(0);
+  /** A COMMAND counter: each increment tells the picker to CANCEL (discard) any open chip edit —
+   *  the host bumps it from the option-edit Cancel cross (Liam 2026-12-16). */
+  readonly cancelChildEdit = input<number>(0);
   /** An option was edited — the host maps `value` (the option's CURRENT name, before this edit) to
    *  its child row and applies whichever of `name` / `price` changed (both sent as typed). */
   readonly optionEdit = output<{ value: string; name: string; price: string }>();
@@ -396,6 +399,11 @@ export class ItemVariantPickerComponent {
     effect(() => {
       this.closeChildEdit();
       untracked(() => { if (this.editingValue() != null) this.commitEdit(); });
+    });
+    // Cancel command — discard the open edit (same guard pattern: react only to the counter).
+    effect(() => {
+      this.cancelChildEdit();
+      untracked(() => { if (this.editingValue() != null) this.cancelEdit(); });
     });
   }
 

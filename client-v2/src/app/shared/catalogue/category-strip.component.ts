@@ -32,14 +32,21 @@ import { CategoryInfo } from './catalogue.types';
                 <lucide-icon name="chevron-left" [size]="16" class="shrink-0" />
                 <span class="truncate">{{ activeSub()?.name ?? cat.name }}</span>
               </span>
-              <span class="bp-count-badge">{{ activeSub()?.count ?? cat.count }}</span>
+              @if (activeSub()?.count ?? cat.count) { <span class="bp-count-badge">{{ activeSub()?.count ?? cat.count }}</span> }
             </button>
             @for (ss of subSubcategories(); track ss.id) {
               <button type="button" class="bp-catstrip-row"
                       [class.bp-catstrip-row--pill]="activeSubSubId() === ss.id"
                       (click)="subSubcategorySelected.emit(activeSubSubId() === ss.id ? null : ss.id)">
                 <span class="truncate">{{ ss.name }}</span>
-                <span class="bp-count-badge">{{ ss.count }}</span>
+                @if (ss.count) { <span class="bp-count-badge">{{ ss.count }}</span> }
+              </button>
+            }
+            <!-- Owner "Show more / Show fewer": reveal/hide the rest of THIS level's taxonomy so
+                 you can file an item under a category you don't yet use. null ⇒ no row (shoppers). -->
+            @if (moreLabel()) {
+              <button type="button" class="bp-catstrip-row" (click)="moreToggled.emit()">
+                <span class="truncate text-muted">{{ moreLabel() }}</span>
               </button>
             }
           } @else {
@@ -50,7 +57,7 @@ import { CategoryInfo } from './catalogue.types';
                 <lucide-icon name="chevron-left" [size]="16" class="shrink-0" />
                 <span class="truncate">{{ cat.name }}</span>
               </span>
-              <span class="bp-count-badge">{{ cat.count }}</span>
+              @if (cat.count) { <span class="bp-count-badge">{{ cat.count }}</span> }
             </button>
             <!-- Subcategories — NOT indented (the pill already gives the context). -->
             @for (sub of subcategories(); track sub.id) {
@@ -58,7 +65,12 @@ import { CategoryInfo } from './catalogue.types';
                       [class.bp-catstrip-row--pill]="activeSubId() === sub.id"
                       (click)="subcategorySelected.emit(activeSubId() === sub.id ? null : sub.id)">
                 <span class="truncate">{{ sub.name }}</span>
-                <span class="bp-count-badge">{{ sub.count }}</span>
+                @if (sub.count) { <span class="bp-count-badge">{{ sub.count }}</span> }
+              </button>
+            }
+            @if (moreLabel()) {
+              <button type="button" class="bp-catstrip-row" (click)="moreToggled.emit()">
+                <span class="truncate text-muted">{{ moreLabel() }}</span>
               </button>
             }
           }
@@ -72,7 +84,12 @@ import { CategoryInfo } from './catalogue.types';
           @for (cat of categories(); track cat.id) {
             <button type="button" class="bp-catstrip-row" (click)="categorySelected.emit(cat.id)">
               <span class="truncate">{{ cat.name }}</span>
-              <span class="bp-count-badge">{{ cat.count }}</span>
+              @if (cat.count) { <span class="bp-count-badge">{{ cat.count }}</span> }
+            </button>
+          }
+          @if (moreLabel()) {
+            <button type="button" class="bp-catstrip-row" (click)="moreToggled.emit()">
+              <span class="truncate text-muted">{{ moreLabel() }}</span>
             </button>
           }
         }
@@ -158,6 +175,10 @@ export class CategoryStripComponent {
   readonly categorySelected = output<string | null>();
   readonly subcategorySelected = output<string | null>();
   readonly subSubcategorySelected = output<string | null>();
+  /** Owner-only "Show more / Show fewer" toggle shown at the bottom of the CURRENT drill level
+   *  (My Shop). null ⇒ no row — the default, so every shopper surface is unaffected. */
+  readonly moreLabel = input<string | null>(null);
+  readonly moreToggled = output<void>();
 
   /** The drilled-into category (drill-down mode) — null at the top level. */
   protected readonly activeCat = computed(

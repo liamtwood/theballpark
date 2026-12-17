@@ -28,6 +28,17 @@ export const PACKAGE_STYLES: { code: SellModeCode; label: string }[] = [
   { code: 'custom', label: 'Custom' },
 ];
 
+/** The seed OPTION rows for a style (Bronze/Silver/Gold, Small/Medium/Large …) as full ChildRows.
+ *  ONE builder shared by the editor's applySellMode and the quick-view entry pick, so a style landed
+ *  from either path produces identical rows (Liam 2026-12-15). */
+export function seededPackages(code: SellModeCode): ChildRow[] {
+  const seed = sellModeSeed(code);
+  return seed.rows.map((r) => ({
+    name: r.name, description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {},
+    unit: seed.rowUnit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: r.color ?? '',
+  }));
+}
+
 @Component({
   selector: 'app-sell-mode-editor',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -139,10 +150,6 @@ export class SellModeEditorComponent {
    *  chip row) and don't auto-land on the forced primary — so Options starts at None, not the first
    *  style, and the editor never shows an empty box (Liam 2026-12-15). */
   readonly styleDropdown = input<boolean>(false);
-  /** Quick Edit only: a style code to land on ONCE when the editor opens, chosen at the collapsed
-   *  "Options" entry dropdown — so picking a style there opens the editor already on it, no second
-   *  pick. Applied via the editor's own selectSub (Liam 2026-12-15). */
-  readonly landStyle = input<string | null>(null);
 
   // ── Two-way state (OWNED by the host; we mutate through the models) ────────
   readonly packagesMeta = model<PackagesMeta>({ label: 'Package', presentation: 'buttons', select: 'one', soldAs: '' });
@@ -304,18 +311,6 @@ export class SellModeEditorComponent {
     });
   });
 
-  /** Apply the entry dropdown's chosen style ONCE when the editor opens (Quick Edit). */
-  private _landStyleApplied = false;
-  private readonly _applyLandStyle = effect(() => {
-    const code = this.landStyle();
-    if (!code || this._landStyleApplied) return;
-    untracked(() => {
-      this._landStyleApplied = true;
-      const sub = this.packageSubs().find((s) => s.code === code);
-      if (sub) void this.selectSub(sub);
-    });
-  });
-
   protected readonly activeSubs = computed(() => {
     const primary = this.activePrimary();
     return this.sellPrimaries.find((p) => p.key === primary)?.subs ?? [];
@@ -417,8 +412,7 @@ export class SellModeEditorComponent {
     if (code === 'bundle') this.addonsMeta.update((m) => ({ ...m, presentation: 'picklist' }));
     if (code === 'build') { this.addonsMeta.update((m) => ({ ...m, presentation: 'picklist' })); this.bundleLockDefault.set(true); }
     if (willReplaceRows) {
-      const rows = seed.rows;
-      this.packages.set(rows.map((r) => ({ name: r.name, description: '', cost: '', qty: '1', lock: false, leadTime: '', groups: {}, unit: seed.rowUnit, serves: '', capacity: '', timeUnit: '', size: '', images: [], color: r.color ?? '' })));
+      this.packages.set(seededPackages(code));
       this.selectedPackage.set(0);
     }
     this.changed.emit();
