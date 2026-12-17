@@ -2,6 +2,62 @@
   "dev": [],
   "preview": [
     {
+      "version": "v0.14.4",
+      "name": "Quick create & the full catalogue",
+      "build": "v2.1329",
+      "date": "2026-12-17",
+      "datetime": "2026-12-17",
+      "env": "preview",
+      "notes": [
+        {
+          "area": "Store",
+          "items": [
+            {
+              "ref": "pV2-STORE-QUICKEDIT-01",
+              "type": "feature",
+              "feature": "Quick create for products",
+              "text": "Adding a product now opens the Quick Edit dialog right where you're browsing — pre-filed into the category you've drilled into. Name it, price it, add photos and save without leaving My Shop. Need the full editor? 'Advanced Edit' is one click away."
+            },
+            {
+              "ref": "pV2-STORE-QUICKEDIT-01",
+              "type": "feature",
+              "feature": "Drop photos straight in",
+              "text": "A 'Drop images here' box sits after your photos in Quick Edit — drag in several at once, or click to browse. They upload and attach to the product on the spot."
+            },
+            {
+              "ref": "pV2-STORE-CAT-DISPLAY-02",
+              "type": "feature",
+              "feature": "File a product under any category",
+              "text": "My Shop now shows your whole category shelf, not only what you already stock. Each level has a 'Show more' to reveal the rest of the catalogue, so you can add a product under a category you've never used — a brand-new shop is never a dead end."
+            },
+            {
+              "ref": "pV2-STORE-EXTRACT-01",
+              "type": "feature",
+              "feature": "Import your catalogue from your website",
+              "text": "Point My Shop at your website and let the assistant pull your products in as drafts for you to review and publish — a running start on building your catalogue."
+            },
+            {
+              "ref": "pV2-DIALOGS-01",
+              "type": "improvement",
+              "feature": "Resizable Quick View / Quick Edit, clearer option labels",
+              "text": "Drag the bottom-right corner to widen the Quick View / Quick Edit dialog. Variant items' add button now reads 'Select Colour' / 'Select Package' — matching how you named the option group — instead of a generic 'Select options'."
+            }
+          ]
+        },
+        {
+          "area": "Fixes",
+          "items": [
+            {
+              "ref": "BE-pool-leak",
+              "type": "fix",
+              "feature": "My Shop loading reliability",
+              "text": "Fixed a server issue where My Shop could hang on a loading skeleton under heavy catalogue-import use — database connections from slow website fetches are now always released."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "v0.14.3",
       "name": "Standard hire pricing",
       "build": "v2.1316",
