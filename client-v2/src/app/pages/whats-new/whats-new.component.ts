@@ -117,14 +117,14 @@ interface Changelog { dev: ChangeEntry[]; preview: ChangeEntry[]; }
                         <span class="bp-icon-block h-7 w-7 shrink-0"><lucide-icon [name]="areaIcon(g.area)" [size]="15" /></span>
                         <h3 class="bp-card-subtitle text-text">{{ g.area }}</h3>
                       </div>
-                      <div class="grid grid-cols-[88px_168px_minmax(0,1fr)] gap-x-4 border-b border-hairline px-1 pb-2 pt-2.5">
+                      <div class="grid grid-cols-[116px_160px_minmax(0,1fr)] gap-x-4 border-b border-hairline px-1 pb-2 pt-2.5">
                         <span class="bp-table-column-header">Ref</span>
                         <span class="bp-table-column-header">Feature</span>
                         <span class="bp-table-column-header">What's new</span>
                       </div>
                       @for (it of g.items; track $index) {
-                        <div class="grid grid-cols-[88px_168px_minmax(0,1fr)] items-baseline gap-x-4 border-b border-hairline px-1 py-2.5 last:border-b-0">
-                          <span class="bp-ref-eyebrow whitespace-nowrap">{{ it.ref || '—' }}</span>
+                        <div class="grid grid-cols-[116px_160px_minmax(0,1fr)] items-start gap-x-4 border-b border-hairline px-1 py-2.5 last:border-b-0">
+                          <span class="bp-ref-eyebrow break-words">{{ it.ref || '—' }}</span>
                           <span class="bp-body-small font-semibold text-text">{{ it.feature || '—' }}@if (it.type !== 'new') {<span class="bp-pill bp-body-small ml-1.5" [class]="chipClass(it.type)">{{ chipLabel(it.type) }}</span>}</span>
                           <span class="bp-body-small text-secondary">{{ it.text }}</span>
                         </div>
