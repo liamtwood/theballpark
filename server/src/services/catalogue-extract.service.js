@@ -196,6 +196,19 @@ function absolutize(u, base) {
 function sameHost(a, b) {
   try { return new URL(a).host === new URL(b).host; } catch { return false; }
 }
+/** Volume tiers → the canonical { min, max, price } shape (item-edit + line-pricing).
+ *  Sort by lower threshold and DERIVE each upper bound from the next tier's min − 1
+ *  (last tier open-ended) so ranges never overlap, even if the model returned min=1
+ *  for every tier or omitted max. Shared by the pull + the Quick-Edit preview. */
+function mapPriceTiers(raw) {
+  if (!Array.isArray(raw) || !raw.length) return [];
+  const tiers = raw
+    .map((t) => ({ min: toNumber(t.min ?? t.minQty), price: toNumber(t.price) }))
+    .filter((t) => t.min != null && t.price != null)
+    .sort((a, b) => a.min - b.min);
+  tiers.forEach((t, i) => { t.max = i < tiers.length - 1 ? tiers[i + 1].min - 1 : null; });
+  return tiers;
+}
 function toNumber(v) {
   if (v == null) return null;
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
@@ -720,6 +733,158 @@ async function analyse(url, profile) {
   };
 }
 
+// ── PREVIEW (reads one product, writes nothing) ───────────────────────────────
+/** pV2-STORE-EXTRACT-PREVIEW-01 — read ONE product page and RETURN its mappable
+ *  fields so the owner can review them IN Quick Edit (Liam 2026-12-16). Unlike
+ *  pull(), this creates nothing: no dedup, no _source, no Approvals, no DB write —
+ *  the dialog fills its editable fields from the result and the owner saves as
+ *  normal. First pass fills name / description / base_price / unit + the five
+ *  descriptive groups + images; variants/options are a later pass (they need the
+ *  dimension→child conversion the picker uses). Uses the SAME Haiku extractor +
+ *  deterministic image selection as the bulk pull, so there's one extraction path. */
+async function preview(url) {
+  let parsed = null;
+  try { parsed = new URL(url); } catch { /* invalid */ }
+  if (!parsed) { const e = new Error('A valid url is required'); e.status = 400; throw e; }
+  const { finalUrl, html } = await guardedFetch(url);
+  const r = await extractProduct(htmlToText(html, finalUrl), finalUrl, await topLevelCategoryNames());
+  const p = (r && r.data) || {};
+  const name = (typeof p.name === 'string') ? p.name.trim() : '';
+  if (!name) { const e = new Error('No product found on that page — is it a product detail URL?'); e.status = 422; throw e; }
+  // Descriptive groups + volume tiers (same routing/mapping as the pull); variants deferred.
+  const attributes = {};
+  const groups = routeAttributes(p.attributes);
+  for (const k of GROUP_KEYS) { if (groups[k].length) attributes[k] = groups[k]; }
+  const tiers = mapPriceTiers(p.priceTiers);
+  if (tiers.length) attributes.price_tiers = tiers;
+  // Selectable priced choices → the SAME flat {name, price-delta} list the pull turns into a
+  // single-dimension variant (price 0 = included). The dialog converts these to variant child
+  // rows on Apply. Flattened names (e.g. "Medium Orange") per the extractor's schema.
+  const options = (Array.isArray(p.options) ? p.options : [])
+    .map((o) => ({ name: String(o?.name ?? '').trim(), price: toNumber(o?.price ?? o?.upcharge) || 0 }))
+    .filter((o) => o.name);
+  return {
+    name,
+    description: typeof p.description === 'string' ? (p.description.trim() || null) : null,
+    base_price: toNumber(p.base_price),
+    unit: p.unit || 'each',
+    attributes,                                   // { measurements?, materials?, …, price_tiers? }
+    options,                                       // [{ name, price }] — price = additive delta (0 = included)
+    images: selectProductImages(html, finalUrl, p.images),   // [{ url, is_hero }]
+    source_url: finalUrl,
+  };
+}
+
+// ── MERGE PREVIEW (combine same-product pages into one item + a variant dimension) ──
+// pV2-STORE-EXTRACT-MERGE-01. Deterministic — no extra AI call; each URL uses the existing
+// preview(). Entry A (quick-edit drawer) gives curated same-product URLs, so this always yields
+// ONE item; the colour/size pages become a single variant dimension's values.
+
+/** Longest common leading token run across names (case-insensitive compare; original case kept
+ *  from the first name). "Dexter Armchair, Black" + "…, Grey" → "Dexter Armchair". */
+function commonNameStem(names) {
+  if (!names.length) return '';
+  const norm = (w) => w.toLowerCase().replace(/[,;:]+$/, '');
+  const toks = names.map((n) => n.split(/\s+/));
+  const first = toks[0];
+  let i = 0;
+  for (; i < first.length; i++) {
+    const w = norm(first[i]);
+    if (!toks.every((t) => norm(t[i] || '') === w)) break;
+  }
+  return first.slice(0, i).join(' ').replace(/[\s,;:–-]+$/, '').trim();
+}
+/** The part of `name` after the stem → the variant value ("Black"); falls back to the whole name. */
+function nameRemainder(name, stem) {
+  const rem = stem && name.toLowerCase().startsWith(stem.toLowerCase()) ? name.slice(stem.length) : name;
+  return rem.replace(/^[\s,;:–-]+/, '').trim() || name.trim();
+}
+/** The attribute label whose value VARIES across the sources AND equals each source's name
+ *  remainder → the variant dimension name ("Colour"). null when nothing matches cleanly. */
+function detectDimensionLabel(previews, remainders) {
+  const labels = new Set();
+  previews.forEach((p) => Object.values(p.attributes || {}).forEach((rows) =>
+    Array.isArray(rows) && rows.forEach((r) => r && r.label && labels.add(r.label))));
+  const valueFor = (p, label) => {
+    for (const rows of Object.values(p.attributes || {})) {
+      if (Array.isArray(rows)) { const hit = rows.find((r) => r.label === label); if (hit) return String(hit.value).trim(); }
+    }
+    return '';
+  };
+  for (const label of labels) {
+    const vals = previews.map((p) => valueFor(p, label));
+    // Varies across sources (all present, all distinct) AND each value lines up with that source's
+    // name remainder — exact OR either-way substring, so "Grey" ↔ "Light grey" still matches.
+    if (vals.every(Boolean)
+      && new Set(vals.map((v) => v.toLowerCase())).size === vals.length
+      && vals.every((v, i) => {
+        const a = v.toLowerCase(); const b = remainders[i].toLowerCase();
+        return a === b || a.includes(b) || b.includes(a);
+      })) return label;
+  }
+  return null;
+}
+/** Attributes shared (identical label+value) across ALL sources, minus the dimension label.
+ *  Volume tiers kept only when identical across all. These become the ITEM-level attributes. */
+function intersectAttributes(previews, dimLabel) {
+  const out = {};
+  for (const k of GROUP_KEYS) {
+    const first = (previews[0].attributes || {})[k];
+    if (!Array.isArray(first)) continue;
+    const shared = first.filter((row) => row.label !== dimLabel && previews.every((p) =>
+      (Array.isArray((p.attributes || {})[k]) ? p.attributes[k] : [])
+        .some((r) => r.label === row.label && String(r.value) === String(row.value))));
+    if (shared.length) out[k] = shared;
+  }
+  const t0 = JSON.stringify((previews[0].attributes || {}).price_tiers ?? null);
+  if (t0 !== 'null' && previews.every((p) => JSON.stringify((p.attributes || {}).price_tiers ?? null) === t0)) {
+    out.price_tiers = previews[0].attributes.price_tiers;
+  }
+  return out;
+}
+/** Extract each URL (reusing preview()), then combine into ONE merged item + a variant dimension.
+ *  A single OK url returns that preview unchanged (+ sources/failed). Caps at 8 pages. */
+async function mergePreview(urls) {
+  const list = Array.isArray(urls) ? urls.map((u) => String(u || '').trim()).filter(Boolean) : [];
+  if (!list.length) { const e = new Error('At least one url is required'); e.status = 400; throw e; }
+  const results = await Promise.all(list.slice(0, 8).map(async (u) => {
+    try { return { ok: true, url: u, data: await preview(u) }; }
+    catch (e) { return { ok: false, url: u, error: e.message || 'Could not read that page' }; }
+  }));
+  const ok = results.filter((r) => r.ok).map((r) => r.data);
+  const failed = results.filter((r) => !r.ok).map((r) => ({ url: r.url, error: r.error }));
+  if (!ok.length) { const e = new Error('No product found — paste product detail pages here. For a whole search or category page, use the bulk “Load Items” panel.'); e.status = 422; e.failed = failed; throw e; }
+  if (ok.length === 1) {
+    return { ...ok[0], option_label: null, sources: [{ url: ok[0].source_url, name: ok[0].name }], failed };
+  }
+  const names = ok.map((p) => p.name);
+  const stem = commonNameStem(names);
+  const remainders = ok.map((p) => nameRemainder(p.name, stem));
+  const dimLabel = detectDimensionLabel(ok, remainders) || 'Option';
+  const prices = ok.map((p) => p.base_price);
+  const allSamePrice = prices.every((v) => v === prices[0]);
+  // Each source → one variant value, carrying that page's own price + images. When prices match
+  // they're free picks (cost blank, item base_price holds the guide); when they differ each variant
+  // carries its own absolute price and the item base_price is left null.
+  const options = ok.map((p, i) => ({
+    name: remainders[i],
+    price: allSamePrice ? 0 : (toNumber(p.base_price) ?? 0),
+    images: p.images,
+  }));
+  return {
+    name: stem || names[0],
+    description: ok.find((p) => p.description)?.description ?? null,
+    base_price: allSamePrice ? prices[0] : null,
+    unit: ok[0].unit || 'each',
+    attributes: intersectAttributes(ok, dimLabel),
+    options,                                   // [{ name, price, images }] → variant values
+    option_label: dimLabel,                    // the variant dimension name ("Colour"/"Option")
+    images: ok[0].images,                      // item hero gallery (variants carry their own)
+    sources: ok.map((p) => ({ url: p.source_url, name: p.name })),
+    failed,                                    // [{ url, error }] — pages that couldn't be read
+  };
+}
+
 // ── PULL (writes pending items) ───────────────────────────────────────────────
 /** Extract each URL → createForOrg pending. Dedup by the internal _source block
  *  (sku or source_url) so a re-run adds only new products. Returns a per-URL
@@ -1034,18 +1199,8 @@ async function processUrl(ctx, url) {
         }],
       };
     }
-    if (Array.isArray(p.priceTiers) && p.priceTiers.length) {
-      // Canonical tier shape is { min, max, price } (item-edit + line-pricing).
-      // Sort by lower threshold and DERIVE each upper bound from the next tier's
-      // min − 1 (last tier open-ended) so ranges never overlap, even if the model
-      // returned min=1 for every tier or omitted max.
-      const tiers = p.priceTiers
-        .map((t) => ({ min: toNumber(t.min ?? t.minQty), price: toNumber(t.price) }))
-        .filter((t) => t.min != null && t.price != null)
-        .sort((a, b) => a.min - b.min);
-      tiers.forEach((t, i) => { t.max = i < tiers.length - 1 ? tiers[i + 1].min - 1 : null; });
-      if (tiers.length) attributes.price_tiers = tiers;
-    }
+    const tiers = mapPriceTiers(p.priceTiers);
+    if (tiers.length) attributes.price_tiers = tiers;
     // Internal source-identity block (_ prefix → item view/editor skip it).
     // The PRIMARY source URL lives in the dedicated items.external_url column
     // (below) — the dedup/delta key; the other stable ids live here.
@@ -1684,4 +1839,4 @@ async function runRefreshJob(jobId, { isAdmin = false } = {}) {
   );
 }
 
-module.exports = { analyse, startAnalyseJob, detectProfile, prepare, applyMapping, pull, startPull, getJob, activeJobForOrg, resumableJobForOrg, cancelJob, failStaleJobs, startRefreshImages, activeRefreshJobForOrg, _internals: { htmlToText, matchCategoryId, toNumber, routeAttributes, collectImageUrls, collectJsonLdImages, selectProductImages, marketplaceCategoryTree, groupKeyOf, dedupeByHandle, productHandle, extractIdentity, extractReviewFromJsonLd } };
+module.exports = { analyse, preview, mergePreview, startAnalyseJob, detectProfile, prepare, applyMapping, pull, startPull, getJob, activeJobForOrg, resumableJobForOrg, cancelJob, failStaleJobs, startRefreshImages, activeRefreshJobForOrg, _internals: { htmlToText, matchCategoryId, toNumber, routeAttributes, collectImageUrls, collectJsonLdImages, selectProductImages, marketplaceCategoryTree, groupKeyOf, dedupeByHandle, productHandle, extractIdentity, extractReviewFromJsonLd, commonNameStem, nameRemainder, detectDimensionLabel } };

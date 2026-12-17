@@ -13,6 +13,7 @@ const { z } = require('zod');
 const CatalogueExtract = require('../services/catalogue-extract.service');
 
 const ExtractUrlBody = z.object({ url: z.string().trim().url('A valid URL is required') });
+const ExtractMergeBody = z.object({ urls: z.array(z.string().trim().url()).min(1).max(8) });
 const ExtractPrepareBody = z.object({
   groups: z.array(z.object({ key: z.string().trim().min(1), sample: z.string().trim().optional() })).min(1).max(60),
 });
@@ -53,6 +54,34 @@ function makeExtractRouter(resolveOrgId) {
         ? await CatalogueExtract.startAnalyseJob(resolveOrgId(req), url)
         : await CatalogueExtract.analyse(url, profile));
     } catch (err) { next(err); }
+  });
+
+  // POST …/extract/preview { url } → read ONE product page and RETURN its mappable
+  // fields (name/description/price/unit + descriptive groups + images). Writes
+  // NOTHING — the Quick Edit dialog fills its fields from this for review + save
+  // (pV2-STORE-EXTRACT-PREVIEW-01, Liam 2026-12-16).
+  router.post('/preview', async (req, res, next) => {
+    const parsed = ExtractUrlBody.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: 'A valid url is required' });
+    try { res.json(await CatalogueExtract.preview(parsed.data.url)); }
+    catch (err) {
+      if (err && err.status) return res.status(err.status).json({ error: err.message });
+      next(err);
+    }
+  });
+
+  // POST …/extract/merge-preview { urls[] } → read 1-8 SAME-product pages and RETURN one
+  // MERGED preview: a stem name, item-level shared attributes/tiers, and the colour/size pages
+  // as a single variant dimension's values (each with its own price + images). A single url
+  // behaves exactly like /preview. Writes NOTHING (pV2-STORE-EXTRACT-MERGE-01, Liam 2026-12-16).
+  router.post('/merge-preview', async (req, res, next) => {
+    const parsed = ExtractMergeBody.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: 'urls (1-8 valid URLs) are required' });
+    try { res.json(await CatalogueExtract.mergePreview(parsed.data.urls)); }
+    catch (err) {
+      if (err && err.status) return res.status(err.status).json({ error: err.message, failed: err.failed || [] });
+      next(err);
+    }
   });
 
   // POST …/extract/prepare { groups[] } → per-group cat/subcat suggestion + the
